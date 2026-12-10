@@ -104,3 +104,19 @@ test('server grading follows the published question bank', async () => {
   const bank = JSON.parse(script.slice(script.indexOf('[')).trim().replace(/;$/, ''));
   assert.deepEqual(key, bank.map(({ id, set, answer }) => [id, set, answer]));
 });
+
+test('complete imported results fill empty ranks and preserve newer recorded rounds', async () => {
+  const { rq } = fixture();
+  const correct = { set: 1, answers: answers(1), roundId: randomUUID() };
+  const first = payload({ backfill: [correct] });
+  assert.equal((await rq('archive/26', first)).status, 201);
+  assert.equal((await (await rq('leaderboard')).json()).sets[0].entries[0].correct, 50);
+
+  const later = { set: 1, answers: { ...correct.answers }, roundId: randomUUID() };
+  const id = Object.keys(later.answers)[0];
+  later.answers[id] = later.answers[id] === 'A' ? 'B' : 'A';
+  const retry = payload({ revision: first.writeId, completions: [later], backfill: [correct] });
+  assert.equal((await rq('archive/26', retry)).status, 200);
+  assert.equal((await rq('archive/26', payload({ revision: retry.writeId, backfill: [correct] }))).status, 200);
+  assert.equal((await (await rq('leaderboard')).json()).sets[0].entries[0].correct, 49);
+});

@@ -86,7 +86,8 @@
   function renderStatus() {
     if (!statusButton) return;
     const stateLabel = conflict ? '有冲突' : inFlight ? '同步中' : info.dirty ? '待同步' : '已同步';
-    statusButton.textContent = slot ? '存档 ' + slot + ' · ' + stateLabel : '输入编号';
+    const isPreview = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+    statusButton.textContent = (isPreview ? '本地预览 · ' : '') + (slot ? '存档 ' + slot + ' · ' + stateLabel : '输入编号');
     syncButton.hidden = !slot;
     syncButton.disabled = Boolean(inFlight);
     document.getElementById('cloud-sync-message').textContent = lastError;
@@ -122,6 +123,19 @@
     sync();
   }
 
+  function archivedResults(progress) {
+    const results = [];
+    for (let set = 1; set <= chapters.length; set++) {
+      const session = progress.sessions?.['chapter:' + set];
+      const ids = session?.ids;
+      if (session?.mode === 'chapter' && ids?.length === 50 && new Set(ids).size === 50 && Object.keys(session.answers || {}).length === 50 &&
+          ids.every((id) => byId[id]?.set === set && /^[ABCD]$/.test(session.answers[id] || ''))) {
+        results.push({ set, roundId: crypto.randomUUID(), answers: { ...session.answers } });
+      }
+    }
+    return results;
+  }
+
   async function sync(force = false) {
     if (!slot) return false;
     if (conflict) { if (force) showConflict(); return false; }
@@ -137,11 +151,13 @@
       return false;
     }
 
+    const snapshot = JSON.parse(JSON.stringify(progressSnapshot()));
     const operation = info.request || {
       sequence: info.sequence,
       data: {
-        progress: JSON.parse(JSON.stringify(progressSnapshot())), nickname: info.nickname, revision: info.revision,
-        writeId: crypto.randomUUID(), completions: Object.values(info.pending)
+        progress: snapshot, nickname: info.nickname, revision: info.revision,
+        writeId: crypto.randomUUID(), completions: Object.values(info.pending),
+        backfill: force ? archivedResults(snapshot) : []
       }
     };
     info.request = operation;
@@ -272,7 +288,7 @@
         withLocal.disabled = empty.disabled = true;
         try {
           const remote = await request('archive/' + number, { method: 'PUT', body: {
-            revision: null, writeId: crypto.randomUUID(), nickname: '', progress
+            revision: null, writeId: crypto.randomUUID(), nickname: '', progress, backfill: archivedResults(progress)
           } });
           adopt(number, remote);
         } catch (err) {
@@ -377,7 +393,25 @@
         function renderRanks() {
           const items = board.sets?.find((item) => item.set === Number(menu.value))?.entries || [];
           rows.replaceChildren();
-          if (!items.length) { rows.append(note('还没有人完成这个题集。')); return; }
+          if (!items.length) {
+            rows.append(note('这个题集还没有已同步的整套成绩。累计已练题数会合并多轮练习，榜单需要同一轮的 50 道作答。'));
+            if (slot) {
+              const result = note('');
+              const submit = btn('同步已有整套作答', async () => {
+                submit.disabled = true;
+                const ok = await sync(true);
+                if (!rows.isConnected) return;
+                if (ok) {
+                  result.textContent = '已检查本机作答。若保留了整套答案，榜单最多约 15 秒后显示。';
+                } else {
+                  result.textContent = '暂未同步成功，请检查存档状态。';
+                }
+                submit.disabled = false;
+              });
+              rows.append(submit, result);
+            }
+            return;
+          }
           const table = document.createElement('table');
           table.className = 'ref-table';
           const header = table.createTHead().insertRow();

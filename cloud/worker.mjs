@@ -93,7 +93,8 @@ function normalizeWrite(body) {
     writeId: body.writeId,
     progress: body.progress,
     nickname,
-    scores: scoreCompletions(body.completions ?? [])
+    scores: scoreCompletions(body.completions ?? []),
+    backfill: scoreCompletions(body.backfill ?? [])
   };
 }
 
@@ -204,6 +205,9 @@ async function writeArchive(store, slot, body) {
     const scores = { ...prior?.scores };
     for (const [set, score] of Object.entries(next.scores)) {
       if (!scores[set] || scores[set].roundId !== score.roundId) scores[set] = score;
+    }
+    for (const [set, score] of Object.entries(next.backfill)) {
+      if (!scores[set]) scores[set] = score;
     }
     const archive = {
       revision: next.writeId, updatedAt: new Date().toISOString(), progress: next.progress,
