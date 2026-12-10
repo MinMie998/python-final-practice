@@ -632,8 +632,8 @@ function lzDecompress(bytes, cur, compLen, expectedLen) {
   return out;
 }
 
-function encodeBackup() {
-  var raw = utf8ToBytes(JSON.stringify(progressSnapshot()));
+function encodeBackup(json) {
+  var raw = utf8ToBytes(json === undefined ? JSON.stringify(progressSnapshot()) : json);
   var compressed = lzCompress(raw);
   var stored = compressed.length < raw.length ? compressed : raw;
   var payload = [3, stored === compressed ? 1 : 0];
@@ -642,6 +642,143 @@ function encodeBackup() {
   var check = fletcher16(payload, payload.length);
   payload.push(check[0], check[1]);
   return 'PY3:' + bytesToB64Url(payload);
+}
+
+var BACKUP_ID_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_';
+var BACKUP_OPTION_ORDERS = [
+  '0123', '0132', '0213', '0231', '0312', '0321',
+  '1023', '1032', '1203', '1230', '1302', '1320',
+  '2013', '2031', '2103', '2130', '2301', '2310',
+  '3012', '3021', '3102', '3120', '3201', '3210'
+];
+var BACKUP_SIZE_LIMIT = 16 * 1024 * 1024;
+
+function packBackupIds(ids) {
+  return ids.map(function (id) {
+    var match = /^([1-9])-([1-9]\d?)$/.exec(id);
+    if (!match || Number(match[2]) >= BACKUP_ID_CHARS.length) throw new Error('Unsupported question ID');
+    return match[1] + BACKUP_ID_CHARS[Number(match[2])];
+  }).join('');
+}
+
+function unpackBackupIds(packed) {
+  if (typeof packed !== 'string' || !/^(?:[1-9][1-9A-Za-z_-])*$/.test(packed)) throw new Error('Invalid question IDs');
+  var ids = [];
+  for (var i = 0; i < packed.length; i += 2) {
+    ids.push(packed[i] + '-' + BACKUP_ID_CHARS.indexOf(packed[i + 1]));
+  }
+  return ids;
+}
+
+// Store maps as one character per question, in the session's saved question order.
+function packBackupVector(ids, values, encodeValue) {
+  var idSet = new Set(ids);
+  if (Object.keys(values).some(function (id) { return !idSet.has(id); })) throw new Error('Unknown question in backup map');
+  return ids.map(function (id) { return hasOwn(values, id) ? encodeValue(values[id]) : '-'; }).join('');
+}
+
+function unpackBackupVector(ids, packed, decodeValue) {
+  if (typeof packed !== 'string' || packed.length !== ids.length) throw new Error('Invalid backup map length');
+  var values = Object.create(null);
+  ids.forEach(function (id, i) {
+    if (packed[i] !== '-') values[id] = decodeValue(packed[i]);
+  });
+  return values;
+}
+
+function packBackupSession(session) {
+  var packed = Object.assign({}, session);
+  packed.ids = packBackupIds(session.ids);
+  packed.flags = packBackupIds(session.flags);
+  packed.answers = packBackupVector(session.ids, session.answers, function (answer) {
+    if (!contains(LETTERS, answer)) throw new Error('Invalid answer');
+    return answer;
+  });
+  if (session.optionOrder != null) {
+    if (typeof session.optionOrder !== 'object' || Array.isArray(session.optionOrder)) throw new Error('Invalid option map');
+    packed.optionOrder = packBackupVector(session.ids, session.optionOrder, function (order) {
+      if (!Array.isArray(order) || order.some(function (value) { return !Number.isInteger(value); })) throw new Error('Invalid option order');
+      var index = BACKUP_OPTION_ORDERS.indexOf(order.join(''));
+      if (index < 0 || order.length !== 4) throw new Error('Invalid option order');
+      return BACKUP_ID_CHARS[index];
+    });
+  }
+  return packed;
+}
+
+function unpackBackupSession(packed) {
+  var session = Object.assign({}, packed);
+  session.ids = unpackBackupIds(packed.ids);
+  session.flags = unpackBackupIds(packed.flags);
+  session.answers = unpackBackupVector(session.ids, packed.answers, function (answer) {
+    if (!contains(LETTERS, answer)) throw new Error('Invalid answer');
+    return answer;
+  });
+  if (packed.optionOrder != null) {
+    session.optionOrder = unpackBackupVector(session.ids, packed.optionOrder, function (value) {
+      var order = BACKUP_OPTION_ORDERS[BACKUP_ID_CHARS.indexOf(value)];
+      if (!order) throw new Error('Invalid option order');
+      return order.split('').map(Number);
+    });
+  }
+  if (!isValidSession(session)) throw new Error('Invalid practice session');
+  return session;
+}
+
+function changeBackupShape(snapshot, convertIds, convertSession) {
+  var result = Object.assign({}, snapshot);
+  ['wrong', 'stars', 'solved'].forEach(function (key) {
+    result[key] = convertIds(snapshot[key]);
+  });
+  result.sessions = Object.create(null);
+  Object.keys(snapshot.sessions).forEach(function (key) {
+    result.sessions[key] = convertSession(snapshot.sessions[key]);
+  });
+  return result;
+}
+
+async function encodeShortBackup(json) {
+  var compatible = null;
+  if (typeof CompressionStream === 'function' && typeof DecompressionStream === 'function') {
+    try {
+      var packed = changeBackupShape(JSON.parse(json), packBackupIds, packBackupSession);
+      var blob = new Blob([JSON.stringify(packed)]);
+      if (blob.size <= BACKUP_SIZE_LIMIT) {
+        var stream = blob.stream().pipeThrough(new CompressionStream('gzip'));
+        var bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+        var shortCode = 'PY4:' + bytesToB64Url(bytes);
+        compatible = encodeBackup(json);
+        if (shortCode.length < compatible.length) return shortCode;
+      }
+    } catch (e) {
+      // Export the previous format if this browser or snapshot cannot use the short format.
+    }
+  }
+  return compatible || encodeBackup(json);
+}
+
+async function decodeShortBackup(trimmed) {
+  var payload = trimmed.slice(4).replace(/\s+/g, '');
+  if (payload.length > Math.ceil((BACKUP_SIZE_LIMIT + 65536) * 4 / 3)) throw new Error('Backup too large');
+  var bytes = Uint8Array.from(b64UrlToBytes(payload));
+  if (bytesToB64Url(bytes) !== payload) throw new Error('Invalid backup encoding');
+  var reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+  var decoder = new TextDecoder('utf-8', { fatal: true });
+  var parts = [];
+  var size = 0;
+  while (true) {
+    var chunk = await reader.read();
+    if (chunk.done) break;
+    size += chunk.value.length;
+    if (size > BACKUP_SIZE_LIMIT) {
+      await reader.cancel();
+      throw new Error('Backup too large');
+    }
+    parts.push(decoder.decode(chunk.value, { stream: true }));
+  }
+  parts.push(decoder.decode());
+  var packed = JSON.parse(parts.join(''));
+  return changeBackupShape(packed, unpackBackupIds, unpackBackupSession);
 }
 
 function decodeBackup(rawStr) {
@@ -791,14 +928,6 @@ function openSettingsModal() {
     statP.className = 'backup-stat';
     body.appendChild(statP);
 
-    refreshBackupBox = function () {
-      var compactCode = encodeBackup();
-      var rawJsonLen = JSON.stringify(progressSnapshot()).length;
-      ta.value = compactCode;
-      statP.textContent = '当前压缩备份码：' + compactCode.length + ' 字符（原 JSON 约 ' + rawJsonLen + ' 字符），可直接复制保存或粘贴恢复。';
-    };
-    refreshBackupBox();
-
     var actions = document.createElement('div');
     actions.className = 'modal-actions';
 
@@ -831,9 +960,19 @@ function openSettingsModal() {
     });
 
     var importBtn = makeButton('导入恢复', 'btn primary sm', '', '');
-    importBtn.addEventListener('click', function () {
+    importBtn.addEventListener('click', async function () {
+      if (importBtn.disabled) return;
+      var text = ta.value.trim();
+      var shortFormat = text.slice(0, 4) === 'PY4:';
+      if (shortFormat && typeof DecompressionStream !== 'function') {
+        showToast('当前浏览器无法解压短备份码，请用新版浏览器导入');
+        return;
+      }
+      importBtn.disabled = true;
+      clearBtn.disabled = true;
       try {
-        var parsed = decodeBackup(ta.value);
+        var parsed = shortFormat ? await decodeShortBackup(text) : decodeBackup(text);
+        if (!ta.isConnected || $('modal-backdrop').hidden || ta.value.trim() !== text) return;
         flushDraftSave();
         restoreMcqProgress(parsed);
         if (hasOwn(parsed, 'progActive')) state.progActive = isValidProgSession(parsed.progActive) ? parsed.progActive : null;
@@ -866,8 +1005,32 @@ function openSettingsModal() {
         showToast('恢复成功');
       } catch (e) {
         showToast('备份码格式有误或已损坏，请检查后重试');
+      } finally {
+        importBtn.disabled = false;
+        clearBtn.disabled = false;
       }
     });
+
+    var backupRevision = 0;
+    var lastGeneratedCode = '';
+    ta.addEventListener('input', function () {
+      backupRevision++;
+      copyBtn.disabled = !ta.value;
+      statP.textContent = '粘贴备份码后，点击「导入恢复」。';
+    });
+    refreshBackupBox = async function () {
+      if (ta.value !== lastGeneratedCode) return;
+      var revision = ++backupRevision;
+      var json = JSON.stringify(progressSnapshot());
+      copyBtn.disabled = true;
+      statP.textContent = '正在生成备份码…';
+      var code = await encodeShortBackup(json);
+      if (revision !== backupRevision || ta.value !== lastGeneratedCode) return;
+      lastGeneratedCode = ta.value = code;
+      copyBtn.disabled = false;
+      statP.textContent = '当前备份码 ' + code.length + ' 字符（原 JSON ' + json.length + ' 字符），可复制保存或粘贴恢复。';
+    };
+    refreshBackupBox();
 
     actions.appendChild(clearBtn);
     actions.appendChild(copyBtn);
