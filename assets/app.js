@@ -1,0 +1,4170 @@
+
+'use strict';
+
+/* 防止微信内置浏览器调整字号撑破布局 */
+(function lockWeChatFontScale() {
+  function resetFont() {
+    try {
+      if (typeof WeixinJSBridge === 'object' && typeof WeixinJSBridge.invoke === 'function') {
+        WeixinJSBridge.invoke('setFontSizeCallback', { fontSize: 0 });
+        WeixinJSBridge.on('menu:setfont', function () {
+          WeixinJSBridge.invoke('setFontSizeCallback', { fontSize: 0 });
+        });
+      }
+    } catch (e) {}
+  }
+  try {
+    if (typeof WeixinJSBridge === 'object' && typeof WeixinJSBridge.invoke === 'function') {
+      resetFont();
+    } else if (document.addEventListener) {
+      document.addEventListener('WeixinJSBridgeReady', resetFont, false);
+    }
+  } catch (e) {}
+})();
+
+var chapters = [
+  'Python 基础语法', '基本数据类型', '程序的控制结构', '函数和代码的复用',
+  '组合数据类型', '文件与数据格式', 'Python 基础生态', 'Python 计算生态'
+];
+var modeConfig = {
+  chapter: { title: '按题集刷', description: '点击下方任意题集卡片直接开刷', start: '开始练习' },
+  random: { title: '随机顺序', description: '勾选出题范围，全范围打乱且每轮不重复', start: '开始随机刷' },
+  exam: { title: '模拟组卷', description: '限范围随机抽题并计时，交卷后统一判分', start: '生成试卷' },
+  browse: { title: '背题搜题', description: '搜索题库，或单独练习任意一题', start: '' },
+  single: { title: '单题练习' },
+  wrong: { title: '错题重练' },
+  star: { title: '收藏练习' }
+};
+
+function $(id) { return document.getElementById(id); }
+function hasOwn(obj, k) { return Object.prototype.hasOwnProperty.call(obj, k); }
+function setChildren(el, nodes) {
+  while (el.firstChild) el.removeChild(el.firstChild);
+  for (var i = 0; i < nodes.length; i++) el.appendChild(nodes[i]);
+}
+function contains(arr, val) {
+  for (var i = 0; i < arr.length; i++) {
+    if (arr[i] === val) return true;
+  }
+  return false;
+}
+function setMembership(list, id, shouldHave) {
+  var next = [];
+  var found = false;
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] === id) {
+      found = true;
+      if (shouldHave) next.push(id);
+    } else {
+      next.push(list[i]);
+    }
+  }
+  if (shouldHave && !found) next.push(id);
+  return next;
+}
+function makeButton(label, className, dataName, value) {
+  var el = document.createElement('button');
+  el.type = 'button';
+  el.className = className;
+  el.textContent = label;
+  if (dataName) el.setAttribute('data-' + dataName, String(value));
+  return el;
+}
+
+var bank = $('bank') ? JSON.parse($('bank').textContent) : window.practiceChoices;
+var byId = {};
+for (var bi = 0; bi < bank.length; bi++) byId[bank[bi].id] = bank[bi];
+
+var progData = null;
+var progDataPromise = null;
+var progById = {};
+var allProgById = {};
+var mockExam = null;
+var mockById = {};
+var progTopicById = {};
+var progIndex = JSON.parse($('prog-index').textContent);
+var backupProgIds = progIndex.programming;
+var backupMockIds = progIndex.mock;
+var backupAllProgIds = backupProgIds.concat(backupMockIds);
+
+function ensureProgData() {
+  if (!progDataPromise) {
+    var inline = $('prog-bank');
+    var request = inline ? Promise.resolve().then(function () {
+      return JSON.parse(inline.textContent);
+    }) : fetch('data/programming.json').then(function (response) {
+      if (!response.ok) throw new Error('题库加载失败');
+      return response.json();
+    });
+    progDataPromise = request.then(function (data) {
+      data.questions.forEach(function (q) { progById[q.id] = allProgById[q.id] = q; });
+      data.topics.forEach(function (topic) { progTopicById[topic.id] = topic; });
+      mockExam = data.mockExams && data.mockExams[0] ? data.mockExams[0] : null;
+      if (mockExam) {
+        mockExam.questions.forEach(function (q) { mockById[q.id] = allProgById[q.id] = q; });
+        MOCK_TOTAL_SEC = (mockExam.durationMin || 80) * 60;
+      }
+      progData = data;
+      return data;
+    }).catch(function (err) {
+      progDataPromise = null;
+      throw err;
+    });
+  }
+  return progDataPromise;
+}
+
+var STORAGE_KEY = 'python-final-practice-v3';
+var LEGACY_KEYS = ['python-final-practice-v2', 'python-final-practice-v1'];
+var LETTERS = ['A', 'B', 'C', 'D'];
+
+var state = {
+  active: null,
+  activeKey: null,
+  sessions: Object.create(null),
+  lastAnswers: Object.create(null),
+  wrong: [],
+  stars: [],
+  solved: [],
+  progActive: null,
+  progMastered: [],
+  progReview: [],
+  progStars: [],
+  mockPassed: [],
+  progDrafts: {},
+  prefs: {
+    theme: 'light',
+    shuffleOptions: false,
+    autoNext: false,
+    autoRemoveWrong: true
+  }
+};
+
+function mcqSessionKey(sessionMode, ids) {
+  if (sessionMode === 'chapter') return 'chapter:' + byId[ids[0]].set;
+  if (sessionMode === 'single') return 'single:' + ids[0];
+  return sessionMode;
+}
+
+function isValidSession(a) {
+  if (!a || !contains(['chapter', 'single', 'random', 'exam', 'wrong', 'star'], a.mode)) return false;
+  if (!Array.isArray(a.ids) || !a.ids.length || a.ids.length > bank.length) return false;
+  if (!Number.isInteger(a.index) || a.index < 0 || a.index >= a.ids.length) return false;
+  if (!a.answers || typeof a.answers !== 'object' || Array.isArray(a.answers) || !Array.isArray(a.flags)) return false;
+  var ids = new Set(a.ids);
+  if (ids.size !== a.ids.length || !a.ids.every(function (id) { return hasOwn(byId, id); })) return false;
+  if (a.mode === 'single' && ids.size !== 1) return false;
+  if (a.mode === 'chapter' && !a.ids.every(function (id) { return byId[id].set === byId[a.ids[0]].set; })) return false;
+  return Object.keys(a.answers).every(function (id) { return ids.has(id) && contains(LETTERS, a.answers[id]); });
+}
+
+function restoreMcqProgress(data) {
+  if (data.lastAnswers && typeof data.lastAnswers === 'object') {
+    state.lastAnswers = Object.create(null);
+    Object.keys(data.lastAnswers).forEach(function (id) {
+      if (hasOwn(byId, id) && contains(LETTERS, data.lastAnswers[id])) state.lastAnswers[id] = data.lastAnswers[id];
+    });
+  }
+
+  if (data.sessions && typeof data.sessions === 'object') {
+    state.sessions = Object.create(null);
+    Object.keys(data.sessions).forEach(function (key) {
+      var item = data.sessions[key];
+      if (isValidSession(item) && mcqSessionKey(item.mode, item.ids) === key) state.sessions[key] = item;
+    });
+    state.activeKey = hasOwn(state.sessions, data.activeKey) ? data.activeKey : null;
+    state.active = state.activeKey ? state.sessions[state.activeKey] : null;
+  } else if (isValidSession(data.active)) {
+    var key = mcqSessionKey(data.active.mode, data.active.ids);
+    state.activeKey = key;
+    state.active = state.sessions[key] = data.active;
+    if (data.active.mode !== 'exam' || data.active.finished) {
+      Object.keys(data.active.answers).forEach(function (id) {
+        state.lastAnswers[id] = data.active.answers[id];
+      });
+    }
+  }
+}
+
+function progressSnapshot() {
+  var snapshot = Object.assign({}, state);
+  delete snapshot.active;
+  return snapshot;
+}
+
+function isValidProgSession(p) {
+  if (!p || !Array.isArray(p.ids) || !p.ids.length) return false;
+  for (var i = 0; i < p.ids.length; i++) {
+    if (!contains(backupAllProgIds, p.ids[i])) return false;
+  }
+  if (!Number.isInteger(p.index) || p.index < 0 || p.index >= p.ids.length) return false;
+  return true;
+}
+
+(function loadState() {
+  try {
+    var raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_KEYS[0]) || localStorage.getItem(LEGACY_KEYS[1]);
+    if (!raw) return;
+    var data = JSON.parse(raw);
+    if (Array.isArray(data.wrong)) state.wrong = data.wrong.filter(function (id) { return hasOwn(byId, id); });
+    if (Array.isArray(data.stars)) state.stars = data.stars.filter(function (id) { return hasOwn(byId, id); });
+    if (Array.isArray(data.solved)) state.solved = data.solved.filter(function (id) { return hasOwn(byId, id); });
+    if (Array.isArray(data.progMastered)) state.progMastered = data.progMastered.filter(function (id) { return contains(backupProgIds, id); });
+    if (Array.isArray(data.progReview)) state.progReview = data.progReview.filter(function (id) { return contains(backupProgIds, id); });
+    if (Array.isArray(data.progStars)) state.progStars = data.progStars.filter(function (id) { return contains(backupProgIds, id); });
+    if (Array.isArray(data.mockPassed)) state.mockPassed = data.mockPassed.filter(function (id) { return contains(backupMockIds, id); });
+    if (data.progDrafts && typeof data.progDrafts === 'object') {
+      for (var dk in data.progDrafts) {
+        if (hasOwn(data.progDrafts, dk) && contains(backupAllProgIds, dk) && typeof data.progDrafts[dk] === 'string') {
+          state.progDrafts[dk] = data.progDrafts[dk];
+        }
+      }
+    }
+    if (data.prefs && typeof data.prefs === 'object') {
+      if (data.prefs.theme === 'dark' || data.prefs.theme === 'light') state.prefs.theme = data.prefs.theme;
+      if (typeof data.prefs.shuffleOptions === 'boolean') state.prefs.shuffleOptions = data.prefs.shuffleOptions;
+      if (typeof data.prefs.autoNext === 'boolean') state.prefs.autoNext = data.prefs.autoNext;
+      if (typeof data.prefs.autoRemoveWrong === 'boolean') state.prefs.autoRemoveWrong = data.prefs.autoRemoveWrong;
+    }
+    restoreMcqProgress(data);
+    if (isValidProgSession(data.progActive)) state.progActive = data.progActive;
+  } catch (e) {
+    $('store-warning').hidden = false;
+  }
+})();
+
+function save() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(progressSnapshot()));
+  } catch (e) {
+    $('store-warning').hidden = false;
+  }
+}
+
+var currentChannel = 'mcq';
+var studyKind = 'mcq'; /* 'mcq' | 'prog' */
+var mode = 'chapter';
+var chapterOrder = 'seq';
+var progOrder = 'seq';
+var scopes = {
+  random: [1, 2, 3, 4, 5, 6, 7, 8],
+  exam: [1, 2, 3, 4, 5, 6, 7, 8]
+};
+var navFilter = 'all';
+var autoNextTimer = null;
+var examTimerHandle = null;
+var toastTimer = null;
+var browseSet = 0;
+var browseScope = 'all';
+var browseShowAns = true;
+var browseLimit = 30;
+var refCat = 'all';
+
+/* 编程做题会话内存状态 */
+var progSolIndex = {};
+var progPracticeMode = 'run'; /* 'run' | 'blanks' | 'full' */
+var progBlanksState = {}; /* key: qid + '_' + solIdx -> { vals: [], status: [], activeBlank: 0 } */
+var progRunState = {}; /* key: qid -> { stdin: string, files: {}, filesInited: bool, running: bool, lastRun: null, judgeReport: null } */
+var skulptShimsReady = false;
+var pythonRuntimePromise = null;
+var mobileNavLayout = window.matchMedia('(max-width: 1023px)');
+
+function showToast(msg) {
+  var t = $('toast');
+  t.textContent = msg;
+  t.hidden = false;
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () { t.hidden = true; }, 1800);
+}
+
+var SVG_SUN = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>';
+var SVG_MOON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+var SVG_CHECK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
+var SVG_CROSS = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+var SVG_CHEVRON = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>';
+
+function applyTheme() {
+  var dark = state.prefs.theme === 'dark';
+  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  $('theme-toggle').innerHTML = dark ? (SVG_SUN + '<span>浅色</span>') : (SVG_MOON + '<span>深色</span>');
+}
+
+function shuffle(items) {
+  var result = items.slice();
+  for (var i = result.length - 1; i > 0; i--) {
+    var j = Math.floor(Math.random() * (i + 1));
+    var tmp = result[i];
+    result[i] = result[j];
+    result[j] = tmp;
+  }
+  return result;
+}
+
+/* 弹窗管理 */
+var mcqRunTrigger = null;
+
+function openModal(title, bodyBuilder) {
+  mcqRunTrigger = null;
+  $('modal-title').textContent = title;
+  var body = $('modal-body');
+  setChildren(body, []);
+  bodyBuilder(body);
+  $('modal-backdrop').hidden = false;
+}
+function closeModal() {
+  $('modal-backdrop').hidden = true;
+  if (mcqRunTrigger && mcqRunTrigger.isConnected) mcqRunTrigger.focus({ preventScroll: true });
+  mcqRunTrigger = null;
+}
+function askConfirm(title, desc, onConfirm) {
+  openModal(title, function (body) {
+    var p = document.createElement('p');
+    p.className = 'modal-desc';
+    p.textContent = desc;
+    var actions = document.createElement('div');
+    actions.className = 'modal-actions';
+    var cancelBtn = makeButton('取消', 'btn sm', '', '');
+    cancelBtn.addEventListener('click', closeModal);
+    var okBtn = makeButton('确定', 'btn primary sm', '', '');
+    okBtn.addEventListener('click', function () {
+      closeModal();
+      onConfirm();
+    });
+    actions.appendChild(cancelBtn);
+    actions.appendChild(okBtn);
+    body.appendChild(p);
+    body.appendChild(actions);
+  });
+}
+
+function makeSwitchRow(title, desc, checked, onChange) {
+  var label = document.createElement('label');
+  label.className = 'switch-row';
+  var txt = document.createElement('div');
+  txt.className = 'switch-text';
+  var strong = document.createElement('strong');
+  strong.textContent = title;
+  var span = document.createElement('span');
+  span.textContent = desc;
+  txt.appendChild(strong);
+  txt.appendChild(span);
+
+  var sw = document.createElement('span');
+  sw.className = 'switch';
+  var input = document.createElement('input');
+  input.type = 'checkbox';
+  input.checked = Boolean(checked);
+  input.addEventListener('change', function () { onChange(Boolean(input.checked)); });
+  var slider = document.createElement('span');
+  slider.className = 'switch-slider';
+  sw.appendChild(input);
+  sw.appendChild(slider);
+
+  label.appendChild(txt);
+  label.appendChild(sw);
+  return label;
+}
+
+var backupMcqIds = bank.map(function (q) { return q.id; });
+
+var B64URL_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+var B64URL_REV = {};
+for (var b64i = 0; b64i < B64URL_CHARS.length; b64i++) {
+  B64URL_REV[B64URL_CHARS.charAt(b64i)] = b64i;
+}
+
+function writeVarint(out, n) {
+  n = Math.floor(Number(n) || 0);
+  if (n < 0) n = 0;
+  while (n >= 128) {
+    out.push((n & 127) | 128);
+    n = Math.floor(n / 128);
+  }
+  out.push(n & 127);
+}
+
+function readVarint(bytes, cur) {
+  var res = 0;
+  var factor = 1;
+  while (true) {
+    if (cur.pos >= bytes.length) throw new Error('truncated varint');
+    var b = bytes[cur.pos++];
+    res += (b & 127) * factor;
+    if (res > 9007199254740991) throw new Error('varint overflow');
+    if ((b & 128) === 0) return res;
+    factor *= 128;
+  }
+}
+
+function utf8ToBytes(str) {
+  var out = [];
+  for (var i = 0; i < str.length; i++) {
+    var c = str.charCodeAt(i);
+    if (c < 0x80) {
+      out.push(c);
+    } else if (c < 0x800) {
+      out.push(0xC0 | (c >> 6), 0x80 | (c & 0x3F));
+    } else if (c >= 0xD800 && c <= 0xDBFF) {
+      if (i + 1 < str.length) {
+        var c2 = str.charCodeAt(i + 1);
+        if (c2 >= 0xDC00 && c2 <= 0xDFFF) {
+          var cp = 0x10000 + (((c - 0xD800) << 10) | (c2 - 0xDC00));
+          i++;
+          out.push(
+            0xF0 | (cp >> 18),
+            0x80 | ((cp >> 12) & 0x3F),
+            0x80 | ((cp >> 6) & 0x3F),
+            0x80 | (cp & 0x3F)
+          );
+          continue;
+        }
+      }
+      out.push(0xEF, 0xBF, 0xBD);
+    } else if (c >= 0xDC00 && c <= 0xDFFF) {
+      out.push(0xEF, 0xBF, 0xBD);
+    } else {
+      out.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 0x3F), 0x80 | (c & 0x3F));
+    }
+  }
+  return out;
+}
+
+function bytesToUtf8(bytes, start, len) {
+  var end = start + len;
+  if (end > bytes.length) throw new Error('truncated utf8');
+  var out = [];
+  var i = start;
+  while (i < end) {
+    var b0 = bytes[i++];
+    if (b0 < 0x80) {
+      out.push(String.fromCharCode(b0));
+    } else if (b0 >= 0xC2 && b0 <= 0xDF) {
+      if (i >= end) throw new Error('truncated utf8');
+      var b1 = bytes[i++];
+      if ((b1 & 0xC0) !== 0x80) throw new Error('bad utf8');
+      out.push(String.fromCharCode(((b0 & 0x1F) << 6) | (b1 & 0x3F)));
+    } else if (b0 >= 0xE0 && b0 <= 0xEF) {
+      if (i + 1 >= end) throw new Error('truncated utf8');
+      var b1e = bytes[i++], b2e = bytes[i++];
+      if ((b1e & 0xC0) !== 0x80 || (b2e & 0xC0) !== 0x80) throw new Error('bad utf8');
+      var cp3 = ((b0 & 0x0F) << 12) | ((b1e & 0x3F) << 6) | (b2e & 0x3F);
+      if (cp3 < 0x800 || (cp3 >= 0xD800 && cp3 <= 0xDFFF)) throw new Error('bad utf8');
+      out.push(String.fromCharCode(cp3));
+    } else if (b0 >= 0xF0 && b0 <= 0xF4) {
+      if (i + 2 >= end) throw new Error('truncated utf8');
+      var b1f = bytes[i++], b2f = bytes[i++], b3f = bytes[i++];
+      if ((b1f & 0xC0) !== 0x80 || (b2f & 0xC0) !== 0x80 || (b3f & 0xC0) !== 0x80) throw new Error('bad utf8');
+      var cp4 = ((b0 & 0x07) << 18) | ((b1f & 0x3F) << 12) | ((b2f & 0x3F) << 6) | (b3f & 0x3F);
+      if (cp4 < 0x10000 || cp4 > 0x10FFFF) throw new Error('bad utf8');
+      cp4 -= 0x10000;
+      out.push(String.fromCharCode(0xD800 + (cp4 >> 10), 0xDC00 + (cp4 & 0x3FF)));
+    } else {
+      throw new Error('bad utf8');
+    }
+  }
+  return out.join('');
+}
+
+function bytesToB64Url(bytes) {
+  var out = [];
+  for (var i = 0; i < bytes.length; i += 3) {
+    var b0 = bytes[i];
+    var has1 = i + 1 < bytes.length;
+    var has2 = i + 2 < bytes.length;
+    var b1 = has1 ? bytes[i + 1] : 0;
+    var b2 = has2 ? bytes[i + 2] : 0;
+    var n = (b0 << 16) | (b1 << 8) | b2;
+    out.push(B64URL_CHARS.charAt((n >> 18) & 63));
+    out.push(B64URL_CHARS.charAt((n >> 12) & 63));
+    if (has1) out.push(B64URL_CHARS.charAt((n >> 6) & 63));
+    if (has2) out.push(B64URL_CHARS.charAt(n & 63));
+  }
+  return out.join('');
+}
+
+function b64UrlToBytes(str) {
+  if (!str || str.length % 4 === 1) throw new Error('bad b64 len');
+  var out = [];
+  for (var i = 0; i < str.length; i += 4) {
+    var c0 = B64URL_REV[str.charAt(i)];
+    var c1 = B64URL_REV[str.charAt(i + 1)];
+    if (c0 === undefined || c1 === undefined) throw new Error('bad b64 char');
+    var has2 = i + 2 < str.length;
+    var has3 = i + 3 < str.length;
+    var c2 = has2 ? B64URL_REV[str.charAt(i + 2)] : 0;
+    var c3 = has3 ? B64URL_REV[str.charAt(i + 3)] : 0;
+    if (c2 === undefined || c3 === undefined) throw new Error('bad b64 char');
+    var n = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;
+    out.push((n >> 16) & 255);
+    if (has2) out.push((n >> 8) & 255);
+    if (has3) out.push(n & 255);
+  }
+  return out;
+}
+
+function fletcher16(bytes, len) {
+  var s1 = 0;
+  var s2 = 0;
+  for (var i = 0; i < len; i++) {
+    s1 = (s1 + bytes[i]) % 255;
+    s2 = (s2 + s1) % 255;
+  }
+  return [s1, s2];
+}
+
+function decodeIdSet(bytes, cur, idxToId) {
+  if (cur.pos >= bytes.length) throw new Error('truncated set');
+  var mode = bytes[cur.pos++];
+  var res = [];
+  if (mode === 0x00) return res;
+  if (mode === 0x01) {
+    var cnt = readVarint(bytes, cur);
+    if (cnt > idxToId.length) throw new Error('bad set count');
+    var prev = -1;
+    for (var i = 0; i < cnt; i++) {
+      var delta = readVarint(bytes, cur);
+      var idx = i === 0 ? delta : (prev + 1 + delta);
+      if (idx < 0 || idx >= idxToId.length) throw new Error('bad set idx');
+      res.push(idxToId[idx]);
+      prev = idx;
+    }
+    return res;
+  }
+  if (mode === 0x02) {
+    var tLen = readVarint(bytes, cur);
+    var maxBytes = Math.ceil(idxToId.length / 8);
+    if (tLen > maxBytes || cur.pos + tLen > bytes.length) throw new Error('bad bitset');
+    for (var bi = 0; bi < tLen; bi++) {
+      var b = bytes[cur.pos++];
+      if (!b) continue;
+      for (var bit = 0; bit < 8; bit++) {
+        if (b & (1 << bit)) {
+          var idIdx = bi * 8 + bit;
+          if (idIdx >= idxToId.length) throw new Error('bitset out of range');
+          res.push(idxToId[idIdx]);
+        }
+      }
+    }
+    return res;
+  }
+  throw new Error('unknown set mode');
+}
+
+function lzCompress(raw) {
+  var n = raw.length;
+  var out = [];
+  if (!n) return out;
+  var head = {};
+  var prev = new Array(n);
+  var i = 0;
+  function insertPos(pos) {
+    if (pos + 2 >= n) return;
+    var key = (raw[pos] << 16) | (raw[pos + 1] << 8) | raw[pos + 2];
+    prev[pos] = hasOwn(head, key) ? head[key] : -1;
+    head[key] = pos;
+  }
+  while (i < n) {
+    var flagPos = out.length;
+    out.push(0);
+    var flag = 0;
+    for (var bit = 0; bit < 8 && i < n; bit++) {
+      var bestLen = 0;
+      var bestDist = 0;
+      if (i + 2 < n) {
+        var k3 = (raw[i] << 16) | (raw[i + 1] << 8) | raw[i + 2];
+        var cand = hasOwn(head, k3) ? head[k3] : -1;
+        var tries = 0;
+        var maxMatch = Math.min(18, n - i);
+        while (cand !== -1 && tries < 16) {
+          var dist = i - cand;
+          if (dist > 4096) break;
+          if (dist >= 1) {
+            var mlen = 0;
+            while (mlen < maxMatch && raw[cand + mlen] === raw[i + mlen]) mlen++;
+            if (mlen >= 3 && mlen > bestLen) {
+              bestLen = mlen;
+              bestDist = dist;
+              if (bestLen === maxMatch) break;
+            }
+          }
+          cand = prev[cand];
+          tries++;
+        }
+      }
+      if (bestLen >= 3) {
+        flag |= (1 << bit);
+        var d1 = bestDist - 1;
+        out.push((d1 >> 4) & 255, ((d1 & 15) << 4) | (bestLen - 3));
+        for (var s = 0; s < bestLen; s++) insertPos(i + s);
+        i += bestLen;
+      } else {
+        insertPos(i);
+        out.push(raw[i++]);
+      }
+    }
+    out[flagPos] = flag;
+  }
+  return out;
+}
+
+function lzDecompress(bytes, cur, compLen, expectedLen) {
+  var end = cur.pos + compLen;
+  if (end > bytes.length) throw new Error('truncated lz');
+  var out = [];
+  while (cur.pos < end) {
+    var flag = bytes[cur.pos++];
+    for (var bit = 0; bit < 8 && cur.pos < end; bit++) {
+      if ((flag & (1 << bit)) === 0) {
+        if (out.length >= expectedLen) throw new Error('lz overflow');
+        out.push(bytes[cur.pos++]);
+      } else {
+        if (cur.pos + 2 > end) throw new Error('truncated lz match');
+        var b0 = bytes[cur.pos++];
+        var b1 = bytes[cur.pos++];
+        var dist = ((b0 << 4) | (b1 >> 4)) + 1;
+        var mlen = (b1 & 15) + 3;
+        if (dist <= 0 || dist > out.length || out.length + mlen > expectedLen) throw new Error('bad lz match');
+        for (var k = 0; k < mlen; k++) out.push(out[out.length - dist]);
+      }
+    }
+  }
+  if (out.length !== expectedLen) throw new Error('lz length mismatch');
+  return out;
+}
+
+function encodeBackup() {
+  var raw = utf8ToBytes(JSON.stringify(progressSnapshot()));
+  var compressed = lzCompress(raw);
+  var stored = compressed.length < raw.length ? compressed : raw;
+  var payload = [3, stored === compressed ? 1 : 0];
+  writeVarint(payload, raw.length);
+  payload = payload.concat(stored);
+  var check = fletcher16(payload, payload.length);
+  payload.push(check[0], check[1]);
+  return 'PY3:' + bytesToB64Url(payload);
+}
+
+function decodeBackup(rawStr) {
+  var trimmed = String(rawStr || '').trim();
+  if (!trimmed) throw new Error('empty');
+  if (trimmed.slice(0, 4) === 'PY3:') {
+    var payload = b64UrlToBytes(trimmed.slice(4).replace(/\s+/g, ''));
+    var end = payload.length - 2;
+    var check = fletcher16(payload, end);
+    if (end < 3 || check[0] !== payload[end] || check[1] !== payload[end + 1]) throw new Error('checksum mismatch');
+    if (payload[0] !== 3 || payload[1] > 1) throw new Error('bad version');
+    var header = { pos: 2 };
+    var length = readVarint(payload, header);
+    if (length > 16 * 1024 * 1024 || header.pos > end) throw new Error('bad backup length');
+    var storedLength = end - header.pos;
+    var raw = payload[1] ? lzDecompress(payload, header, storedLength, length) : payload.slice(header.pos, end);
+    if (raw.length !== length) throw new Error('bad backup size');
+    trimmed = bytesToUtf8(raw, 0, raw.length);
+  }
+  if (trimmed.slice(0, 4) === 'PY2:') {
+    var bodyStr = trimmed.slice(4).replace(/\s+/g, '');
+    var bytes = b64UrlToBytes(bodyStr);
+    if (bytes.length < 4) throw new Error('too short');
+    var dataLen = bytes.length - 2;
+    var chk = fletcher16(bytes, dataLen);
+    if (chk[0] !== bytes[dataLen] || chk[1] !== bytes[dataLen + 1]) {
+      throw new Error('checksum mismatch');
+    }
+    var cur = { pos: 0 };
+    var ver = bytes[cur.pos++];
+    if (ver !== 2) throw new Error('bad version');
+    var pByte = bytes[cur.pos++];
+    var prefs = {
+      theme: (pByte & 1) ? 'dark' : 'light',
+      shuffleOptions: Boolean(pByte & 2),
+      autoNext: Boolean(pByte & 4),
+      autoRemoveWrong: Boolean(pByte & 8)
+    };
+    var wrong = decodeIdSet(bytes, cur, backupMcqIds);
+    var stars = decodeIdSet(bytes, cur, backupMcqIds);
+    var solved = decodeIdSet(bytes, cur, backupMcqIds);
+    var progMastered = decodeIdSet(bytes, cur, backupProgIds);
+    var progReview = decodeIdSet(bytes, cur, backupProgIds);
+    var progStars = decodeIdSet(bytes, cur, backupProgIds);
+    var mockPassed = decodeIdSet(bytes, cur, backupMockIds);
+
+    if (cur.pos >= dataLen) throw new Error('missing drafts flag');
+    var dMode = bytes[cur.pos++];
+    var progDrafts = {};
+    if (dMode !== 0x00) {
+      var rawBytes;
+      if (dMode === 0x01) {
+        var rawLen = readVarint(bytes, cur);
+        if (cur.pos + rawLen > dataLen) throw new Error('bad raw drafts');
+        rawBytes = bytes.slice(cur.pos, cur.pos + rawLen);
+        cur.pos += rawLen;
+      } else if (dMode === 0x02) {
+        var expLen = readVarint(bytes, cur);
+        var compLen = readVarint(bytes, cur);
+        if (cur.pos + compLen > dataLen) throw new Error('bad comp drafts');
+        rawBytes = lzDecompress(bytes, cur, compLen, expLen);
+      } else {
+        throw new Error('bad draft mode');
+      }
+      var dCur = { pos: 0 };
+      var dCount = readVarint(rawBytes, dCur);
+      if (dCount > backupAllProgIds.length) throw new Error('too many drafts');
+      for (var di = 0; di < dCount; di++) {
+        var pIdx = readVarint(rawBytes, dCur);
+        var bLen = readVarint(rawBytes, dCur);
+        if (pIdx >= backupAllProgIds.length || dCur.pos + bLen > rawBytes.length) throw new Error('bad draft entry');
+        progDrafts[backupAllProgIds[pIdx]] = bytesToUtf8(rawBytes, dCur.pos, bLen);
+        dCur.pos += bLen;
+      }
+      if (dCur.pos !== rawBytes.length) throw new Error('trailing draft bytes');
+    }
+    if (cur.pos !== dataLen) throw new Error('trailing bytes');
+    return {
+      wrong: wrong,
+      stars: stars,
+      solved: solved,
+      progMastered: progMastered,
+      progReview: progReview,
+      progStars: progStars,
+      mockPassed: mockPassed,
+      progDrafts: progDrafts,
+      prefs: prefs
+    };
+  }
+  var parsed = JSON.parse(trimmed);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('invalid');
+  return parsed;
+}
+
+function openSettingsModal() {
+  openModal('刷题设置与进度备份', function (body) {
+    var refreshBackupBox = null;
+    var list = document.createElement('div');
+    list.className = 'switch-list';
+    list.appendChild(makeSwitchRow(
+      '打乱选择题选项顺序',
+      '每次开新局随机重排 A/B/C/D，防只背选项位置',
+      state.prefs.shuffleOptions,
+      function (val) { state.prefs.shuffleOptions = val; save(); if (refreshBackupBox) refreshBackupBox(); }
+    ));
+    list.appendChild(makeSwitchRow(
+      '选择题答对自动跳下一题',
+      '非组卷模式下选对 0.55 秒后自动翻页',
+      state.prefs.autoNext,
+      function (val) { state.prefs.autoNext = val; save(); if (refreshBackupBox) refreshBackupBox(); }
+    ));
+    list.appendChild(makeSwitchRow(
+      '选择题答对后自动移出错题本',
+      '练习即时更新，随机组卷在交卷时更新',
+      state.prefs.autoRemoveWrong,
+      function (val) { state.prefs.autoRemoveWrong = val; save(); if (refreshBackupBox) refreshBackupBox(); }
+    ));
+    list.appendChild(makeSwitchRow(
+      '深色护眼模式',
+      '夜间刷题更柔和，随时可从顶部切换',
+      state.prefs.theme === 'dark',
+      function (val) {
+        state.prefs.theme = val ? 'dark' : 'light';
+        applyTheme();
+        save();
+        if (refreshBackupBox) refreshBackupBox();
+      }
+    ));
+    body.appendChild(list);
+
+    var div = document.createElement('div');
+    div.className = 'divider';
+    body.appendChild(div);
+
+    var p = document.createElement('p');
+    p.className = 'modal-desc';
+    p.textContent = '备份包含各题集进度、错题、收藏、编程草稿和设置，支持导入旧备份。';
+    body.appendChild(p);
+
+    var ta = document.createElement('textarea');
+    ta.className = 'modal-textarea';
+    ta.spellcheck = false;
+    ta.setAttribute('autocomplete', 'off');
+    body.appendChild(ta);
+
+    var statP = document.createElement('p');
+    statP.className = 'backup-stat';
+    body.appendChild(statP);
+
+    refreshBackupBox = function () {
+      var compactCode = encodeBackup();
+      var rawJsonLen = JSON.stringify(progressSnapshot()).length;
+      ta.value = compactCode;
+      statP.textContent = '当前压缩备份码：' + compactCode.length + ' 字符（原 JSON 约 ' + rawJsonLen + ' 字符），可直接复制保存或粘贴恢复。';
+    };
+    refreshBackupBox();
+
+    var actions = document.createElement('div');
+    actions.className = 'modal-actions';
+
+    var clearBtn = makeButton('清空记录', 'btn sm', '', '');
+    clearBtn.addEventListener('click', function () {
+      if (draftSaveTimer) clearTimeout(draftSaveTimer);
+      draftSaveTimer = null;
+      state.active = null;
+      state.activeKey = null;
+      state.sessions = Object.create(null);
+      state.lastAnswers = Object.create(null);
+      state.wrong = [];
+      state.stars = [];
+      state.solved = [];
+      state.progActive = null;
+      state.progMastered = [];
+      state.progReview = [];
+      state.progStars = [];
+      state.mockPassed = [];
+      state.progDrafts = {};
+      save();
+      closeModal();
+      goHome();
+      showToast('已清空全部刷题记录');
+    });
+
+    var copyBtn = makeButton('复制备份码', 'btn soft sm', '', '');
+    copyBtn.addEventListener('click', function () {
+      copyText(null, ta.value, '备份码已复制');
+    });
+
+    var importBtn = makeButton('导入恢复', 'btn primary sm', '', '');
+    importBtn.addEventListener('click', function () {
+      try {
+        var parsed = decodeBackup(ta.value);
+        flushDraftSave();
+        restoreMcqProgress(parsed);
+        if (hasOwn(parsed, 'progActive')) state.progActive = isValidProgSession(parsed.progActive) ? parsed.progActive : null;
+        if (Array.isArray(parsed.wrong)) state.wrong = parsed.wrong.filter(function (id) { return hasOwn(byId, id); });
+        if (Array.isArray(parsed.stars)) state.stars = parsed.stars.filter(function (id) { return hasOwn(byId, id); });
+        if (Array.isArray(parsed.solved)) state.solved = parsed.solved.filter(function (id) { return hasOwn(byId, id); });
+        if (Array.isArray(parsed.progMastered)) state.progMastered = parsed.progMastered.filter(function (id) { return contains(backupProgIds, id); });
+        if (Array.isArray(parsed.progReview)) state.progReview = parsed.progReview.filter(function (id) { return contains(backupProgIds, id); });
+        if (Array.isArray(parsed.progStars)) state.progStars = parsed.progStars.filter(function (id) { return contains(backupProgIds, id); });
+        if (Array.isArray(parsed.mockPassed)) state.mockPassed = parsed.mockPassed.filter(function (id) { return contains(backupMockIds, id); });
+        if (parsed.progDrafts && typeof parsed.progDrafts === 'object') {
+          var nextDrafts = {};
+          for (var dk in parsed.progDrafts) {
+            if (hasOwn(parsed.progDrafts, dk) && contains(backupAllProgIds, dk) && typeof parsed.progDrafts[dk] === 'string') {
+              nextDrafts[dk] = parsed.progDrafts[dk];
+            }
+          }
+          state.progDrafts = nextDrafts;
+        }
+        if (parsed.prefs && typeof parsed.prefs === 'object') {
+          if (parsed.prefs.theme === 'dark' || parsed.prefs.theme === 'light') state.prefs.theme = parsed.prefs.theme;
+          if (typeof parsed.prefs.shuffleOptions === 'boolean') state.prefs.shuffleOptions = parsed.prefs.shuffleOptions;
+          if (typeof parsed.prefs.autoNext === 'boolean') state.prefs.autoNext = parsed.prefs.autoNext;
+          if (typeof parsed.prefs.autoRemoveWrong === 'boolean') state.prefs.autoRemoveWrong = parsed.prefs.autoRemoveWrong;
+          applyTheme();
+        }
+        save();
+        closeModal();
+        goHome();
+        showToast('恢复成功');
+      } catch (e) {
+        showToast('备份码格式有误或已损坏，请检查后重试');
+      }
+    });
+
+    actions.appendChild(clearBtn);
+    actions.appendChild(copyBtn);
+    actions.appendChild(importBtn);
+    body.appendChild(actions);
+  });
+}
+
+/* 代码语法高亮引擎（支持关键词/内置函数/字符串/数字/注释 + 指定行高亮） */
+var tokenPattern = /#[^\n]*|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\b(?:and|as|assert|async|await|break|class|continue|def|del|elif|else|except|False|finally|for|from|global|if|import|in|is|lambda|None|nonlocal|not|or|pass|raise|return|True|try|while|with|yield)\b|\b(?:abs|all|any|bin|bool|chr|complex|dict|dir|divmod|enumerate|eval|exec|filter|float|format|help|hex|id|input|int|isinstance|len|list|map|max|min|oct|open|ord|pow|print|range|repr|reversed|round|set|slice|sorted|str|sum|tuple|type|zip)\b|\b\d+(?:\.\d+)?\b/g;
+var keyWordSet = {and:1,as:1,assert:1,async:1,await:1,break:1,class:1,continue:1,def:1,del:1,elif:1,else:1,except:1,False:1,finally:1,for:1,from:1,global:1,if:1,import:1,in:1,is:1,lambda:1,None:1,nonlocal:1,not:1,or:1,pass:1,raise:1,return:1,True:1,try:1,while:1,with:1,yield:1};
+
+function appendHighlightedText(parentEl, raw) {
+  tokenPattern.lastIndex = 0;
+  var end = 0;
+  var m;
+  while ((m = tokenPattern.exec(raw)) !== null) {
+    if (m.index > end) parentEl.appendChild(document.createTextNode(raw.slice(end, m.index)));
+    var token = m[0];
+    var span = document.createElement('span');
+    if (token[0] === '#') span.className = 'tk-comment';
+    else if (token[0] === '"' || token[0] === "'") span.className = 'tk-str';
+    else if (/\d/.test(token[0])) span.className = 'tk-num';
+    else if (hasOwn(keyWordSet, token)) span.className = 'tk-key';
+    else span.className = 'tk-builtin';
+    span.textContent = token;
+    parentEl.appendChild(span);
+    end = m.index + token.length;
+  }
+  if (end < raw.length) parentEl.appendChild(document.createTextNode(raw.slice(end)));
+}
+
+function decorateCode(container, runAction) {
+  var pres = container.querySelectorAll('pre');
+  for (var i = 0; i < pres.length; i++) {
+    var pre = pres[i];
+    if (pre.parentNode && pre.parentNode.className === 'code-wrap') continue;
+    var code = pre.querySelector('code');
+    if (!code) continue;
+    var raw = code.textContent;
+    pre.tabIndex = 0;
+
+    var wrap = document.createElement('div');
+    wrap.className = 'code-wrap';
+    var head = document.createElement('div');
+    head.className = 'code-head';
+
+    var left = document.createElement('div');
+    left.className = 'code-head-left';
+    var dots = document.createElement('span');
+    dots.className = 'code-dots';
+    dots.innerHTML = '<i></i><i></i><i></i>';
+    left.appendChild(dots);
+    left.appendChild(document.createTextNode('Python'));
+
+    var copy = makeButton('复制', 'copy-btn', 'copy', '1');
+    head.appendChild(left);
+    if (runAction) {
+      var actions = document.createElement('div');
+      actions.className = 'code-actions';
+      actions.appendChild(makeMcqRunButton(raw, runAction));
+      actions.appendChild(copy);
+      head.appendChild(actions);
+    } else {
+      head.appendChild(copy);
+    }
+
+    pre.parentNode.insertBefore(wrap, pre);
+    wrap.appendChild(head);
+    wrap.appendChild(pre);
+
+    var frag = document.createDocumentFragment();
+    appendHighlightedText(frag, raw);
+    setChildren(code, [frag]);
+
+    (function (btn, text) {
+      btn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        copyText(btn, text);
+      });
+    })(copy, raw);
+  }
+}
+
+function makeMcqRunButton(code, action) {
+  var button = makeButton(action.lockedLabel || '运行代码', 'copy-btn', 'run-code', '1');
+  button.disabled = Boolean(action.lockedLabel);
+  button.addEventListener('click', function (e) {
+    e.stopPropagation();
+    if (action.lockedLabel || !action.isCurrent()) return;
+    if (autoNextTimer) {
+      clearTimeout(autoNextTimer);
+      autoNextTimer = null;
+    }
+    openMcqRunner(code, button);
+  });
+  return button;
+}
+
+function openMcqRunner(code, trigger) {
+  openModal('运行选择题代码', function (body) {
+    var panel = document.createElement('div');
+    panel.className = 'mcq-run-dialog';
+    panel.appendChild(buildCodeCard(code, 'Python'));
+
+    var label = document.createElement('label');
+    label.className = 'mcq-run-label';
+    label.htmlFor = 'mcq-run-input';
+    label.textContent = '输入（可留空，每次 input() 读取一行）';
+    var input = document.createElement('textarea');
+    input.id = label.htmlFor;
+    input.className = 'modal-textarea';
+    input.spellcheck = false;
+    panel.appendChild(label);
+    panel.appendChild(input);
+
+    var actions = document.createElement('div');
+    actions.className = 'modal-actions';
+    var run = makeButton('运行', 'btn primary', '', '');
+    run.id = 'mcq-run-submit';
+    actions.appendChild(run);
+    panel.appendChild(actions);
+
+    var turtleTarget = null;
+    if (/^\s*(?:import\s+turtle\b|from\s+turtle\s+import\b)/m.test(code)) {
+      turtleTarget = document.createElement('div');
+      turtleTarget.className = 'oj-turtle-canvas';
+      turtleTarget.hidden = true;
+      panel.appendChild(turtleTarget);
+    }
+
+    var result = document.createElement('div');
+    result.className = 'oj-output-panel';
+    result.id = 'mcq-run-result';
+    result.hidden = true;
+    var status = document.createElement('div');
+    status.className = 'oj-output-head';
+    status.setAttribute('role', 'status');
+    var output = document.createElement('pre');
+    output.className = 'oj-stdout';
+    var error = document.createElement('pre');
+    error.className = 'oj-stderr';
+    result.appendChild(status);
+    result.appendChild(output);
+    result.appendChild(error);
+    panel.appendChild(result);
+    body.appendChild(panel);
+
+    run.addEventListener('click', function () {
+      if (run.disabled) return;
+      run.disabled = true;
+      status.textContent = '正在准备并运行 Python…';
+      output.hidden = true;
+      error.hidden = true;
+      result.hidden = false;
+      if (turtleTarget) turtleTarget.hidden = false;
+      var stdin = input.value;
+      setTimeout(function () {
+        if (!panel.isConnected || $('modal-backdrop').hidden) return;
+        runPythonCode(code, stdin, {}, { mcq: true, turtleTarget: turtleTarget }).then(function (res) {
+          if (!panel.isConnected || $('modal-backdrop').hidden) return;
+          run.disabled = false;
+          status.textContent = res.ok ? '运行完成' : '运行失败';
+          output.textContent = res.stdout || '（没有输出）';
+          output.hidden = false;
+          error.textContent = res.error;
+          error.hidden = res.ok;
+        });
+      }, 0);
+    });
+  });
+  mcqRunTrigger = trigger;
+  $('mcq-run-submit').focus({ preventScroll: true });
+}
+
+function buildCodeCard(rawCode, title, highlightLines) {
+  var wrap = document.createElement('div');
+  wrap.className = 'code-wrap';
+  var head = document.createElement('div');
+  head.className = 'code-head';
+  var left = document.createElement('div');
+  left.className = 'code-head-left';
+  var dots = document.createElement('span');
+  dots.className = 'code-dots';
+  dots.innerHTML = '<i></i><i></i><i></i>';
+  left.appendChild(dots);
+  left.appendChild(document.createTextNode(title || 'Python'));
+  var copy = makeButton('复制', 'copy-btn', 'copy', '1');
+  copy.addEventListener('click', function (e) {
+    e.stopPropagation();
+    copyText(copy, rawCode);
+  });
+  head.appendChild(left);
+  head.appendChild(copy);
+
+  var pre = document.createElement('pre');
+  pre.tabIndex = 0;
+  var code = document.createElement('code');
+
+  if (highlightLines && highlightLines.length) {
+    var lines = rawCode.split('\n');
+    for (var li = 0; li < lines.length; li++) {
+      var lineStr = lines[li];
+      var hit = false;
+      for (var hi = 0; hi < highlightLines.length; hi++) {
+        if (lineStr.indexOf(highlightLines[hi]) !== -1) { hit = true; break; }
+      }
+      if (hit) {
+        var rowSpan = document.createElement('span');
+        rowSpan.className = 'code-hl-line';
+        appendHighlightedText(rowSpan, lineStr);
+        code.appendChild(rowSpan);
+      } else {
+        appendHighlightedText(code, lineStr);
+      }
+      if (li < lines.length - 1) code.appendChild(document.createTextNode('\n'));
+    }
+  } else {
+    appendHighlightedText(code, rawCode);
+  }
+
+  pre.appendChild(code);
+  wrap.appendChild(head);
+  wrap.appendChild(pre);
+  return wrap;
+}
+
+function copyText(btn, text, onDoneMsg) {
+  var origLabel = '';
+  if (btn) {
+    origLabel = btn.getAttribute('data-orig-label');
+    if (!origLabel) {
+      origLabel = btn.textContent;
+      btn.setAttribute('data-orig-label', origLabel);
+    }
+  }
+  function markOk() {
+    if (btn) btn.textContent = '已复制';
+    showToast(onDoneMsg || '已复制到剪贴板');
+    if (btn) setTimeout(function () { btn.textContent = origLabel || '复制'; }, 1500);
+  }
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    navigator.clipboard.writeText(text).then(markOk, function () { fallbackCopy(text, markOk); });
+  } else {
+    fallbackCopy(text, markOk);
+  }
+}
+
+function decodeHtmlFragmentText(raw) {
+  var d = document.createElement('div');
+  d.innerHTML = String(raw || '');
+  return (d.textContent || '').replace(/\u00a0/g, ' ');
+}
+
+function htmlFragToAiText(htmlStr) {
+  var blocks = [];
+  var s = String(htmlStr || '').replace(/<pre>\s*<code>([\s\S]*?)<\/code>\s*<\/pre>/gi, function (_, inner) {
+    var codeTxt = decodeHtmlFragmentText(inner.replace(/<br\s*\/?>/gi, '\n')).replace(/^\n+|\n+$/g, '');
+    blocks.push('\n```python\n' + codeTxt + '\n```\n');
+    return '___AI_PRE_' + (blocks.length - 1) + '___';
+  });
+  s = s.replace(/<code>([\s\S]*?)<\/code>/gi, function (_, inner) {
+    return '`' + decodeHtmlFragmentText(inner) + '`';
+  });
+  s = s.replace(/<sup>\s*o\s*<\/sup>/gi, '°');
+  s = s.replace(/<sup>([\s\S]*?)<\/sup>/gi, '^$1');
+  s = s.replace(/<br\s*\/?>/gi, '\n');
+  s = decodeHtmlFragmentText(s);
+  for (var i = 0; i < blocks.length; i++) {
+    s = s.replace('___AI_PRE_' + i + '___', blocks[i]);
+  }
+  return s.replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function buildAskAiPrompt() {
+  if (studyKind === 'prog' && state.progActive) {
+    var p = state.progActive;
+    var pq = allProgById[p.ids[p.index]];
+    if (!pq) return '';
+    var parts = [
+      '请帮我解答下面这道 Python 编程题：',
+      '【题目】' + pq.title + (pq.source ? '（' + pq.source + '）' : ''),
+      pq.prompt
+    ];
+    var edEl = $('oj-code-editor');
+    var draft = edEl ? edEl.value : (hasOwn(state.progDrafts, pq.id) ? state.progDrafts[pq.id] : (pq.starterCode || ''));
+    if (draft && draft.trim()) {
+      parts.push('【我当前的代码】\n```python\n' + draft.replace(/\s+$/, '') + '\n```');
+    }
+    var rs = hasOwn(progRunState, pq.id) ? progRunState[pq.id] : null;
+    if (rs && rs.lastRun && rs.lastRun.error) {
+      parts.push('【运行报错】\n' + rs.lastRun.error);
+    }
+    parts.push('请分析解题思路，指出关键代码细节或帮我排查错误。');
+    return parts.join('\n\n');
+  }
+  if (studyKind === 'mcq' && state.active) {
+    var a = state.active;
+    var q = byId[a.ids[a.index]];
+    if (!q) return '';
+    var order = getOrderForQuestion(a, q.id);
+    var isExam = a.mode === 'exam';
+    var pickedOrig = a.answers[q.id] || '';
+    var reveal = Boolean(a.finished || (!isExam && pickedOrig));
+    var optLines = [];
+    for (var i = 0; i < 4; i++) {
+      var origIdx = order[i];
+      optLines.push(LETTERS[i] + '. ' + htmlFragToAiText(q.options[origIdx]));
+    }
+    var out = [
+      '请帮我解析下面这道 Python 单选题：',
+      '【来源】题集 ' + q.set + ' · ' + chapters[q.set - 1] + ' · 第 ' + q.number + ' 题',
+      '【题干】' + htmlFragToAiText(q.stem),
+      '【选项】\n' + optLines.join('\n')
+    ];
+    if (reveal) {
+      var dispCorrect = LETTERS[order.indexOf(LETTERS.indexOf(q.answer))];
+      var dispPicked = pickedOrig ? LETTERS[order.indexOf(LETTERS.indexOf(pickedOrig))] : '未作答';
+      out.push('【做题记录】我的选择：' + dispPicked + '；参考答案：' + dispCorrect);
+    }
+    out.push('请给出详细解析，并说明为什么选这个答案、其他选项错在哪里。');
+    return out.join('\n\n');
+  }
+  return '';
+}
+function fallbackCopy(text, onOk) {
+  var ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', 'readonly');
+  ta.style.position = 'fixed';
+  ta.style.left = '-9999px';
+  ta.style.top = '0';
+  document.body.appendChild(ta);
+  ta.focus();
+  ta.select();
+  try {
+    if (document.execCommand('copy')) onOk();
+    else showToast('当前环境不支持一键复制，请长按手动复制');
+  } catch (e) {
+    showToast('当前环境不支持一键复制，请长按手动复制');
+  }
+  document.body.removeChild(ta);
+}
+
+/* ========= 频道 1：选择题 ========= */
+function availableMultiQuestions() {
+  var list = [];
+  if (mode !== 'random' && mode !== 'exam') return list;
+  for (var i = 0; i < bank.length; i++) {
+    if (contains(scopes[mode], bank[i].set)) list.push(bank[i]);
+  }
+  return list;
+}
+
+function renderSets() {
+  if (mode === 'browse') return;
+  var isChapter = mode === 'chapter';
+  var nodes = [];
+  for (var i = 0; i < chapters.length; i++) {
+    (function (setNum, title) {
+      var solvedCount = 0;
+      var wrongCount = 0;
+      for (var j = 0; j < bank.length; j++) {
+        if (bank[j].set === setNum) {
+          if (contains(state.solved, bank[j].id)) solvedCount++;
+          if (contains(state.wrong, bank[j].id)) wrongCount++;
+        }
+      }
+      var selected = !isChapter && contains(scopes[mode], setNum);
+      var card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'set-card' + (isChapter ? '' : ' is-multi') + (selected ? ' is-selected' : '');
+
+      var num = document.createElement('span');
+      num.className = 'set-num';
+      num.textContent = '0' + setNum;
+
+      var info = document.createElement('div');
+      info.className = 'set-info';
+      var nameEl = document.createElement('div');
+      nameEl.className = 'set-name';
+      nameEl.textContent = title;
+
+      var sub = document.createElement('div');
+      sub.className = 'set-sub';
+      var s1 = document.createElement('span');
+      s1.textContent = '已练 ' + solvedCount + '/50';
+      sub.appendChild(s1);
+      var progress = isChapter ? state.sessions['chapter:' + setNum] : null;
+      if (progress) {
+        var resumeHint = document.createElement('span');
+        resumeHint.textContent = progress.finished ? '上轮已完成' : '上轮第 ' + (progress.index + 1) + ' 题';
+        sub.appendChild(resumeHint);
+      }
+      if (wrongCount > 0) {
+        var sw = document.createElement('span');
+        sw.className = 'set-wrong-dot';
+        sw.textContent = '错 ' + wrongCount;
+        sub.appendChild(sw);
+      }
+
+      var bar = document.createElement('div');
+      bar.className = 'mini-bar';
+      var fill = document.createElement('div');
+      fill.className = 'mini-bar-fill';
+      fill.style.width = Math.round(solvedCount * 100 / 50) + '%';
+      bar.appendChild(fill);
+
+      info.appendChild(nameEl);
+      info.appendChild(sub);
+      info.appendChild(bar);
+
+      var tail = document.createElement('span');
+      tail.className = 'set-tail';
+      tail.innerHTML = isChapter ? SVG_CHEVRON : (selected ? SVG_CHECK : '');
+
+      card.appendChild(num);
+      card.appendChild(info);
+      card.appendChild(tail);
+
+      card.addEventListener('click', function () {
+        if (isChapter) {
+          var ids = [];
+          for (var k = 0; k < bank.length; k++) {
+            if (bank[k].set === setNum) ids.push(bank[k].id);
+          }
+          startSession('chapter', chapterOrder === 'shuffle' ? shuffle(ids) : ids);
+        } else {
+          scopes[mode] = setMembership(scopes[mode], setNum, !contains(scopes[mode], setNum));
+          renderSets();
+        }
+      });
+      nodes.push(card);
+    })(i + 1, chapters[i]);
+  }
+  setChildren($('sets'), nodes);
+  renderMultiControls();
+}
+
+function renderMultiControls() {
+  if (mode === 'chapter' || mode === 'browse') return;
+  var total = availableMultiQuestions().length;
+  $('all-sets').textContent = scopes[mode].length === chapters.length ? '取消全选' : '全选';
+
+  var amt = $('amount');
+  amt.max = String(Math.max(1, total));
+  var val = parseInt(amt.value, 10) || 0;
+  if (total > 0 && val > total) {
+    amt.value = String(total);
+    val = total;
+  }
+
+  if (mode === 'exam') {
+    var validAmt = val >= 1 && val <= total;
+    $('amount-help').textContent = total ? ('可选 1–' + total) : '请至少勾选 1 份';
+    $('start').disabled = !total || !validAmt;
+    $('start').textContent = total ? ('生成试卷（' + val + ' 题）') : '请先勾选题集';
+    var presets = $('amount-presets').querySelectorAll('[data-preset]');
+    for (var i = 0; i < presets.length; i++) {
+      var p = parseInt(presets[i].getAttribute('data-preset'), 10);
+      presets[i].className = 'preset-chip' + (val === p ? ' is-active' : '');
+      presets[i].disabled = total > 0 && p > total;
+    }
+  } else {
+    $('start').disabled = !total;
+    $('start').textContent = total ? ('开始随机刷（共 ' + total + ' 题）') : '请先勾选题集';
+  }
+}
+
+function modeTitle(a) {
+  if (a.mode === 'single') return '单题练习 · 题集 ' + byId[a.ids[0]].set + ' 第 ' + byId[a.ids[0]].number + ' 题';
+  if (a.mode === 'chapter') {
+    var firstQ = byId[a.ids[0]];
+    return '题集 ' + firstQ.set + ' · ' + chapters[firstQ.set - 1];
+  }
+  return modeConfig[a.mode].title;
+}
+
+function stopExamTimer() {
+  if (examTimerHandle) { clearInterval(examTimerHandle); examTimerHandle = null; }
+}
+function formatDuration(sec) {
+  var m = Math.floor(sec / 60);
+  var s = sec % 60;
+  return (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
+}
+function updateTimerDisplay() {
+  if (studyKind === 'prog' && state.progActive && state.progActive.isMock && !$('study').hidden) {
+    $('timer-badge').hidden = false;
+    $('timer-badge').textContent = formatDuration(mockTimerSec);
+    return;
+  }
+  var a = state.active;
+  if (studyKind !== 'mcq' || !a || a.mode !== 'exam' || $('study').hidden) {
+    $('timer-badge').hidden = true;
+    return;
+  }
+  $('timer-badge').hidden = false;
+  var elapsed = a.elapsedSec || 0;
+  if (!a.finished && a.startedAt) {
+    elapsed = Math.max(elapsed, Math.floor((Date.now() - a.startedAt) / 1000));
+  }
+  $('timer-badge').textContent = formatDuration(elapsed);
+}
+
+/* 模拟卷 80 分钟倒计时与首页渲染 */
+var MOCK_TOTAL_SEC = 80 * 60;
+var mockTimerSec = MOCK_TOTAL_SEC;
+var mockTimerRunning = false;
+var mockTimerHandle = null;
+
+function updateMockTimerUi() {
+  var clk = $('mock-timer-text');
+  if (clk) clk.textContent = formatDuration(mockTimerSec);
+  var tBtn = $('mock-timer-toggle');
+  if (tBtn) tBtn.textContent = mockTimerRunning ? '暂停计时' : (mockTimerSec < MOCK_TOTAL_SEC ? '继续计时' : '开始计时');
+  if (studyKind === 'prog' && state.progActive && state.progActive.isMock && !$('study').hidden) {
+    $('timer-badge').hidden = false;
+    $('timer-badge').textContent = formatDuration(mockTimerSec);
+  }
+}
+
+function pauseMockTimer() {
+  if (mockTimerHandle) { clearInterval(mockTimerHandle); mockTimerHandle = null; }
+  mockTimerRunning = false;
+  updateMockTimerUi();
+}
+
+function startMockTimer() {
+  if (mockTimerRunning) return;
+  if (mockTimerSec <= 0) mockTimerSec = MOCK_TOTAL_SEC;
+  mockTimerRunning = true;
+  if (mockTimerHandle) clearInterval(mockTimerHandle);
+  mockTimerHandle = setInterval(function () {
+    if (mockTimerSec > 0) mockTimerSec--;
+    updateMockTimerUi();
+    if (mockTimerSec <= 0) {
+      pauseMockTimer();
+      showToast('80 分钟模拟计时结束');
+    }
+  }, 1000);
+  updateMockTimerUi();
+}
+
+function resetMockTimer() {
+  pauseMockTimer();
+  mockTimerSec = MOCK_TOTAL_SEC;
+  updateMockTimerUi();
+}
+
+function calcMockScore() {
+  if (!mockExam) return 0;
+  var total = 0;
+  for (var i = 0; i < state.mockPassed.length; i++) {
+    var mq = mockById[state.mockPassed[i]];
+    if (mq) total += (mq.score || 0);
+  }
+  return total;
+}
+
+function startMockSession(startIdx) {
+  if (!mockExam || !mockExam.questions.length) return;
+  var ids = [];
+  for (var i = 0; i < mockExam.questions.length; i++) ids.push(mockExam.questions[i].id);
+  state.progActive = {
+    title: mockExam.title,
+    ids: ids,
+    index: typeof startIdx === 'number' ? startIdx : 0,
+    isMock: true
+  };
+  save();
+  openProgSession();
+}
+
+function renderMockHome() {
+  if (!mockExam) return;
+  var score = calcMockScore();
+  var maxScore = mockExam.totalScore || 60;
+  var circ = 2 * Math.PI * 35;
+  $('mock-score-num').textContent = String(score);
+  $('mock-score-ring').style.strokeDashoffset = String(circ * (1 - score / maxScore));
+  updateMockTimerUi();
+
+  var wrap = $('mock-sections-wrap');
+  var secNodes = [];
+  var allIds = [];
+  for (var ai = 0; ai < mockExam.questions.length; ai++) allIds.push(mockExam.questions[ai].id);
+
+  for (var si = 0; si < mockExam.sections.length; si++) {
+    var sec = mockExam.sections[si];
+    var block = document.createElement('div');
+    block.className = 'mock-sec-block';
+    var h = document.createElement('div');
+    h.className = 'mock-sec-title';
+    h.textContent = sec.label;
+    block.appendChild(h);
+
+    var grid = document.createElement('div');
+    grid.className = 'mock-q-grid';
+    for (var qi = 0; qi < sec.ids.length; qi++) {
+      (function (qid) {
+        var mq = mockById[qid];
+        var passed = contains(state.mockPassed, qid);
+        var hasDraft = hasOwn(state.progDrafts, qid) && state.progDrafts[qid] !== mq.starterCode && state.progDrafts[qid].trim().length > 0;
+        var card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'mock-q-card' + (passed ? ' is-passed' : '');
+
+        var num = document.createElement('span');
+        num.className = 'set-num';
+        num.textContent = mq.codeId;
+
+        var info = document.createElement('div');
+        info.className = 'set-info';
+        var titleEl = document.createElement('div');
+        titleEl.className = 'set-name';
+        titleEl.textContent = mq.title.replace(/^D\d+[：:]\s*/, '');
+
+        var sub = document.createElement('div');
+        sub.className = 'set-sub';
+        var pill = document.createElement('span');
+        pill.className = 'mock-score-pill';
+        pill.textContent = passed ? ('✓ 已得分 +' + mq.score + '分') : (mq.score + ' 分');
+        var stTxt = document.createElement('span');
+        stTxt.textContent = passed ? '已通过' : hasDraft ? '已保存草稿' : '未作答';
+        sub.appendChild(pill);
+        sub.appendChild(stTxt);
+
+        info.appendChild(titleEl);
+        info.appendChild(sub);
+        var tail = document.createElement('span');
+        tail.className = 'set-tail';
+        tail.innerHTML = SVG_CHEVRON;
+
+        card.appendChild(num);
+        card.appendChild(info);
+        card.appendChild(tail);
+        card.addEventListener('click', function () {
+          var idx = allIds.indexOf(qid);
+          startMockSession(idx === -1 ? 0 : idx);
+        });
+        grid.appendChild(card);
+      })(sec.ids[qi]);
+    }
+    block.appendChild(grid);
+    secNodes.push(block);
+  }
+  setChildren(wrap, secNodes);
+}
+
+function buildOptionOrder(ids) {
+  var map = {};
+  if (!state.prefs.shuffleOptions) return map;
+  for (var i = 0; i < ids.length; i++) map[ids[i]] = shuffle([0, 1, 2, 3]);
+  return map;
+}
+function getOrderForQuestion(a, qid) {
+  if (a.optionOrder && Array.isArray(a.optionOrder[qid]) && a.optionOrder[qid].length === 4) return a.optionOrder[qid];
+  return [0, 1, 2, 3];
+}
+
+function makeMcqSession(sessionMode, ids) {
+  return {
+    mode: sessionMode,
+    ids: ids,
+    index: 0,
+    answers: {},
+    flags: [],
+    finished: false,
+    optionOrder: buildOptionOrder(ids),
+    startedAt: sessionMode === 'exam' ? Date.now() : 0,
+    elapsedSec: 0
+  };
+}
+
+function activateMcqSession(key, session) {
+  if (autoNextTimer) clearTimeout(autoNextTimer);
+  autoNextTimer = null;
+  state.activeKey = key;
+  state.active = state.sessions[key] = session;
+  navFilter = 'all';
+  save();
+  openSession();
+}
+
+function chooseMcqSession(key, saved, startNew, summary, redoLabel) {
+  if (!saved) {
+    startNew();
+    return;
+  }
+
+  openModal(modeTitle(saved), function (body) {
+    var detail = document.createElement('p');
+    detail.className = 'modal-desc';
+    detail.textContent = summary || (saved.finished ? '上轮已完成，可查看成绩或重新开始。' :
+      '已答 ' + Object.keys(saved.answers).length + ' / ' + saved.ids.length + ' 题。');
+    var actions = document.createElement('div');
+    actions.className = 'modal-actions';
+    var redo = makeButton(redoLabel || (saved.finished ? '再做一轮' : '重新开始本轮'), 'btn', 'mcq-action', 'redo');
+    var resumeLabel = saved.finished ? (saved.mode === 'single' ? '查看上次作答' : '查看上次成绩') : '继续第 ' + (saved.index + 1) + ' 题';
+    var resume = makeButton(resumeLabel, 'btn primary', 'mcq-action', 'resume');
+    redo.addEventListener('click', function () { closeModal(); startNew(); });
+    resume.addEventListener('click', function () { closeModal(); activateMcqSession(key, saved); });
+    actions.appendChild(redo);
+    actions.appendChild(resume);
+    body.appendChild(detail);
+    body.appendChild(actions);
+  });
+}
+
+function startSession(sessionMode, ids) {
+  if (!ids.length) return;
+  var key = mcqSessionKey(sessionMode, ids);
+  chooseMcqSession(key, state.sessions[key], function () {
+    activateMcqSession(key, makeMcqSession(sessionMode, ids));
+  }, '', sessionMode === 'chapter' ? '重做本题集' : '');
+}
+
+function startSingleQuestion(id) {
+  var key = 'single:' + id;
+  var saved = state.sessions[key];
+  if ((!saved || saved.finished) && hasOwn(state.lastAnswers, id) && (!saved || saved.answers[id] !== state.lastAnswers[id])) {
+    saved = makeMcqSession('single', [id]);
+    saved.answers[id] = state.lastAnswers[id];
+    saved.finished = true;
+  }
+  chooseMcqSession(key, saved, function () {
+    activateMcqSession(key, makeMcqSession('single', [id]));
+  }, saved && saved.finished ? '可以查看上次作答或单独重做这道题。' : '', '重做此题');
+}
+
+function openSession() {
+  if (!state.active) return;
+  studyKind = 'mcq';
+  $('home').hidden = true;
+  $('study').hidden = false;
+  $('mobile-bar').hidden = false;
+  $('brand').hidden = true;
+  $('top-study-left').hidden = false;
+  $('top-progress-track').hidden = false;
+  document.body.className = 'in-study';
+
+  if (state.active.mode === 'exam' && !state.active.finished) {
+    if (!state.active.startedAt) state.active.startedAt = Date.now();
+    stopExamTimer();
+    examTimerHandle = setInterval(updateTimerDisplay, 1000);
+  }
+  renderStudy();
+  window.scrollTo(0, 0);
+}
+
+function reviewMatch(q, a, kind) {
+  var ans = a.answers[q.id];
+  if (kind === 'blank') return !ans;
+  return Boolean(ans && ans !== q.answer);
+}
+
+function showFeedback(a, q, pickedOrig, reveal, order) {
+  var el = $('feedback');
+  el.hidden = !reveal;
+  setChildren(el, []);
+  if (!reveal) return;
+  var dispCorrectLetter = LETTERS[order.indexOf(LETTERS.indexOf(q.answer))];
+  var pickedDispLetter = pickedOrig ? LETTERS[order.indexOf(LETTERS.indexOf(pickedOrig))] : '';
+  var isShuffled = !(order[0] === 0 && order[1] === 1 && order[2] === 2 && order[3] === 3);
+  var suffix = isShuffled ? '（原选项 ' + q.answer + '）' : '';
+
+  el.setAttribute('data-tone', (pickedOrig && pickedOrig !== q.answer) ? 'bad' : 'normal');
+  var titleDiv = document.createElement('div');
+  titleDiv.className = 'feedback-title';
+  if (!pickedOrig) titleDiv.textContent = '未作答 · 正确答案 ' + dispCorrectLetter + suffix;
+  else if (pickedOrig === q.answer) titleDiv.textContent = '回答正确 · 正确答案 ' + dispCorrectLetter + suffix;
+  else titleDiv.textContent = '回答错误 · 你的选择 ' + pickedDispLetter + ' · 正确答案 ' + dispCorrectLetter + suffix;
+  el.appendChild(titleDiv);
+
+  if (q.explanation) {
+    var expP = document.createElement('p');
+    expP.className = 'feedback-exp';
+    var expLbl = document.createElement('strong');
+    expLbl.textContent = '解析：';
+    expP.appendChild(expLbl);
+    expP.appendChild(document.createTextNode(q.explanation));
+    el.appendChild(expP);
+  }
+  if (q.note) {
+    var noteP = document.createElement('p');
+    noteP.className = 'feedback-note';
+    var noteLbl = document.createElement('strong');
+    noteLbl.textContent = '校对备注：';
+    noteP.appendChild(noteLbl);
+    noteP.appendChild(document.createTextNode(q.note));
+    el.appendChild(noteP);
+  }
+}
+
+function renderResult(a) {
+  $('result').hidden = !a.finished || a.mode === 'single';
+  if ($('result').hidden) return;
+  var total = a.ids.length;
+  var answered = Object.keys(a.answers).length;
+  var wrong = 0;
+  for (var i = 0; i < a.ids.length; i++) {
+    if (reviewMatch(byId[a.ids[i]], a, 'wrong')) wrong++;
+  }
+  var right = answered - wrong;
+  var blank = total - answered;
+  var score = Math.round(right * 1000 / total) / 10;
+
+  var statList = [
+    [score + ' 分', '百分制'],
+    [String(right), '答对'],
+    [String(wrong), '答错'],
+    [a.mode === 'exam' ? formatDuration(a.elapsedSec || 0) : String(blank), a.mode === 'exam' ? '用时' : '未答']
+  ];
+  var statNodes = [];
+  for (var j = 0; j < statList.length; j++) {
+    var box = document.createElement('div');
+    box.className = 'stat-cell';
+    var strong = document.createElement('strong');
+    strong.textContent = statList[j][0];
+    var sp = document.createElement('span');
+    sp.textContent = statList[j][1];
+    box.appendChild(strong);
+    box.appendChild(sp);
+    statNodes.push(box);
+  }
+  setChildren($('stats'), statNodes);
+  $('review-wrong').disabled = !wrong;
+  $('review-blank').disabled = !blank;
+  $('retry-session-wrong').disabled = !wrong;
+}
+
+function renderStudy() {
+  if (studyKind === 'prog') {
+    renderProgStudy();
+    return;
+  }
+  var a = state.active;
+  var isExam = a.mode === 'exam';
+  var q = byId[a.ids[a.index]];
+  var pickedOrig = a.answers[q.id] || '';
+  var reveal = Boolean(a.finished || (!isExam && pickedOrig));
+  var answered = Object.keys(a.answers).length;
+  var order = getOrderForQuestion(a, q.id);
+
+  $('mcq-study-body').hidden = false;
+  $('prog-study-body').hidden = true;
+  $('toggle-wrong-btn').hidden = false;
+  $('bookmark').hidden = false;
+  $('prog-master-btn').hidden = true;
+  $('prog-review-btn').hidden = true;
+  $('prog-star-btn').hidden = true;
+  $('nav-filters').hidden = false;
+  $('shortcuts-hint').hidden = false;
+  $('nav-drawer-title').textContent = '答题卡';
+
+  $('study-title').textContent = modeTitle(a);
+  $('status-text').textContent = (a.finished ? '已完成' : '已作答') + ' ' + answered + ' / ' + a.ids.length;
+  $('position-text').textContent = '第 ' + (a.index + 1) + ' / ' + a.ids.length + ' 题';
+  $('top-progress-fill').style.width = Math.round(answered * 100 / a.ids.length) + '%';
+  updateTimerDisplay();
+
+  $('finish').hidden = a.finished;
+  $('finish').textContent = isExam ? '交卷' : '结束本轮';
+  $('flag').hidden = !isExam || a.finished;
+  var marked = contains(a.flags, q.id);
+  $('flag').setAttribute('aria-pressed', String(marked));
+  $('flag').textContent = marked ? '⚑ 已标记' : '⚑ 标记';
+
+  $('source').textContent = '题集 ' + q.set + ' · ' + chapters[q.set - 1] + ' · 第 ' + q.number + ' 题';
+  var starred = contains(state.stars, q.id);
+  $('bookmark').setAttribute('aria-pressed', String(starred));
+  $('bookmark').textContent = starred ? '★ 已收藏' : '☆ 收藏';
+
+  var inWrong = contains(state.wrong, q.id);
+  $('toggle-wrong-btn').setAttribute('aria-pressed', String(inWrong));
+  $('toggle-wrong-btn').textContent = inWrong ? '✓ 已在错题本' : '+ 错题';
+
+  var mayRunCode = isExam ? a.finished : Boolean(pickedOrig);
+  var runAction = {
+    lockedLabel: mayRunCode ? '' : (isExam ? '交卷后可运行' : '答题后可运行'),
+    isCurrent: function () {
+      return studyKind === 'mcq' && !$('study').hidden && state.active === a && a.ids[a.index] === q.id;
+    }
+  };
+  $('stem').innerHTML = q.stem;
+  decorateCode($('stem'), runAction);
+
+  var optNodes = [];
+  for (var i = 0; i < 4; i++) {
+    var origIdx = order[i];
+    var origLetter = LETTERS[origIdx];
+    var dispLetter = LETTERS[i];
+
+    var good = reveal && origLetter === q.answer;
+    var bad = reveal && pickedOrig === origLetter && origLetter !== q.answer;
+    var isPicked = pickedOrig === origLetter;
+
+    var row = document.createElement('div');
+    row.className = 'option' + (reveal ? ' locked' : '') +
+      (good ? ' good' : bad ? ' bad' : isPicked ? ' choice' : '');
+    row.setAttribute('data-pick-orig', origLetter);
+
+    var pick = makeButton(dispLetter, 'letter', 'answer', origLetter);
+    pick.id = 'letter-' + origLetter;
+    pick.setAttribute('aria-pressed', String(isPicked));
+    pick.setAttribute('aria-disabled', String(reveal));
+
+    var body = document.createElement('div');
+    body.className = 'option-body';
+    body.innerHTML = q.options[origIdx];
+    if (good || bad) {
+      var st = document.createElement('span');
+      st.className = 'option-state';
+      st.innerHTML = good ? (SVG_CHECK + ' 正确答案') : (SVG_CROSS + ' 你的选择');
+      body.appendChild(st);
+    }
+    row.appendChild(pick);
+    row.appendChild(body);
+    decorateCode(body, runAction);
+    optNodes.push(row);
+  }
+  setChildren($('options'), optNodes);
+
+  showFeedback(a, q, pickedOrig, reveal, order);
+
+  var atStart = a.index === 0;
+  var atEnd = a.index === a.ids.length - 1;
+  var nextLabel = !atEnd ? '下一题 ›' : (isExam ? '交卷' : '结束本轮');
+  var redoSingle = a.mode === 'single' && a.finished;
+  if (redoSingle) nextLabel = '重做此题';
+  var nextDisabled = Boolean(a.finished && atEnd && !redoSingle);
+
+  $('previous').disabled = atStart;
+  $('next').disabled = nextDisabled;
+  $('next').textContent = nextLabel;
+
+  $('m-prev').disabled = atStart;
+  $('m-next').disabled = nextDisabled;
+  $('m-next').textContent = nextLabel;
+  $('m-sheet').textContent = '答题卡 ' + (a.index + 1) + '/' + a.ids.length;
+
+  renderResult(a);
+  refreshVisibleNav();
+}
+
+function renderNav(a) {
+  var filterBtns = $('nav-filters').querySelectorAll('[data-nav-filter]');
+  for (var fi = 0; fi < filterBtns.length; fi++) {
+    var fval = filterBtns[fi].getAttribute('data-nav-filter');
+    filterBtns[fi].className = 'nav-chip' + (navFilter === fval ? ' is-active' : '');
+  }
+  var nav = $('nav');
+  var scroll = nav.scrollTop;
+  var nodes = [];
+  for (var i = 0; i < a.ids.length; i++) {
+    var id = a.ids[i];
+    var picked = a.answers[id];
+    var visible = a.finished || a.mode !== 'exam';
+    var isWrong = Boolean(picked && visible && picked !== byId[id].answer);
+    var marked = contains(a.flags, id);
+    if (navFilter === 'blank' && picked) continue;
+    if (navFilter === 'wrong' && !isWrong) continue;
+    if (navFilter === 'flag' && !marked) continue;
+    var status = !picked ? '' : !visible ? 'answered' : (picked === byId[id].answer ? 'right' : 'incorrect');
+    var el = makeButton(String(i + 1), 'nav-item ' + status + (marked ? ' flagged' : ''), 'index', i);
+    if (i === a.index) el.setAttribute('aria-current', 'true');
+    nodes.push(el);
+  }
+  if (!nodes.length) {
+    var empty = document.createElement('p');
+    empty.className = 'muted';
+    empty.style.gridColumn = '1 / -1';
+    empty.textContent = '该筛选下暂无题目';
+    nodes.push(empty);
+  }
+  setChildren(nav, nodes);
+  nav.scrollTop = scroll;
+  $('nav-legend').textContent = (a.mode === 'exam' && !a.finished)
+    ? '蓝底已答 · 白底未答 · 橙点已标记'
+    : '绿底正确 · 红底错误 · 白底未答';
+}
+
+function recordMcqAnswer(id, letter) {
+  if (!letter) return;
+  state.lastAnswers[id] = letter;
+  if (letter !== byId[id].answer) state.wrong = setMembership(state.wrong, id, true);
+  else if (state.prefs.autoRemoveWrong) state.wrong = setMembership(state.wrong, id, false);
+}
+
+function choose(origLetter) {
+  if (studyKind !== 'mcq') return;
+  var a = state.active;
+  if (!a || a.finished || !contains(LETTERS, origLetter)) return;
+  var q = byId[a.ids[a.index]];
+  if (a.mode !== 'exam' && a.answers[q.id]) return;
+
+  a.answers[q.id] = origLetter;
+  state.solved = setMembership(state.solved, q.id, true);
+
+  if (a.mode !== 'exam') recordMcqAnswer(q.id, origLetter);
+  if (a.mode === 'single') a.finished = true;
+  save();
+  renderStudy();
+
+  if (a.mode !== 'exam' && origLetter === q.answer && state.prefs.autoNext && a.index + 1 < a.ids.length) {
+    if (autoNextTimer) clearTimeout(autoNextTimer);
+    autoNextTimer = setTimeout(function () {
+      autoNextTimer = null;
+      if (state.active && !state.active.finished && state.active.index + 1 < state.active.ids.length) {
+        jump(state.active.index + 1);
+      }
+    }, 550);
+  }
+}
+
+function jump(index) {
+  if (autoNextTimer) { clearTimeout(autoNextTimer); autoNextTimer = null; }
+  if (studyKind === 'prog') {
+    var p = state.progActive;
+    if (!p || index < 0 || index >= p.ids.length) return;
+    cancelOjPending();
+    flushDraftSave();
+    p.index = index;
+    save();
+    renderProgStudy();
+    if ($('question-card').getBoundingClientRect().top < 64) window.scrollTo(0, 0);
+    return;
+  }
+  var a = state.active;
+  if (!a || index < 0 || index >= a.ids.length) return;
+  a.index = index;
+  save();
+  renderStudy();
+  if ($('question-card').getBoundingClientRect().top < 64) window.scrollTo(0, 0);
+}
+
+function finish() {
+  if (studyKind !== 'mcq') return;
+  var a = state.active;
+  if (!a || a.finished) return;
+  var blank = a.ids.length - Object.keys(a.answers).length;
+  var doFinish = function () {
+    stopExamTimer();
+    if (autoNextTimer) { clearTimeout(autoNextTimer); autoNextTimer = null; }
+    if (a.mode === 'exam' && a.startedAt) {
+      a.elapsedSec = Math.max(a.elapsedSec || 0, Math.floor((Date.now() - a.startedAt) / 1000));
+    }
+    a.finished = true;
+    if (a.mode === 'exam') {
+      for (var i = 0; i < a.ids.length; i++) {
+        var id = a.ids[i];
+        recordMcqAnswer(id, a.answers[id]);
+      }
+    }
+    save();
+    renderStudy();
+    window.scrollTo(0, 0);
+  };
+  if (blank > 0) {
+    askConfirm(
+      a.mode === 'exam' ? '确认交卷？' : '确认结束本轮？',
+      '还有 ' + blank + ' 题未作答，确定要' + (a.mode === 'exam' ? '交卷' : '结束本轮') + '吗？',
+      doFinish
+    );
+    return;
+  }
+  doFinish();
+}
+
+function review(kind) {
+  var a = state.active;
+  for (var step = 1; step <= a.ids.length; step++) {
+    var index = (a.index + step) % a.ids.length;
+    if (reviewMatch(byId[a.ids[index]], a, kind)) {
+      jump(index);
+      return;
+    }
+  }
+}
+
+/* 背题搜题 */
+function initBrowseFilters() {
+  var wrap = $('browse-filters');
+  var nodes = [makeButton('全部 400 题', 'filter-pill is-active', 'bset', 0)];
+  for (var i = 0; i < chapters.length; i++) {
+    nodes.push(makeButton('0' + (i + 1) + ' ' + chapters[i], 'filter-pill', 'bset', i + 1));
+  }
+  setChildren(wrap, nodes);
+}
+function stripTags(html) {
+  return html.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+}
+function getBrowseMatches() {
+  var kw = $('browse-search').value.trim().toLowerCase();
+  var matches = [];
+  for (var i = 0; i < bank.length; i++) {
+    var q = bank[i];
+    if (browseSet && q.set !== browseSet) continue;
+    if (browseScope === 'wrong' && !contains(state.wrong, q.id)) continue;
+    if (browseScope === 'star' && !contains(state.stars, q.id)) continue;
+    if (kw) {
+      var hay = (q.id + ' ' + stripTags(q.stem) + ' ' + q.options.map(stripTags).join(' ') + ' ' + (q.explanation || '') + ' ' + (q.note || '')).toLowerCase();
+      if (hay.indexOf(kw) === -1) continue;
+    }
+    matches.push(q);
+  }
+  return matches;
+}
+function renderBrowse() {
+  var pills = $('browse-filters').querySelectorAll('[data-bset]');
+  for (var pi = 0; pi < pills.length; pi++) {
+    var v = parseInt(pills[pi].getAttribute('data-bset'), 10);
+    pills[pi].className = 'filter-pill' + (v === browseSet ? ' is-active' : '');
+  }
+  $('browse-clear-scope').hidden = browseScope === 'all';
+  $('browse-clear-scope').textContent = browseScope === 'wrong' ? '错题 · 查看全部' : '收藏 · 查看全部';
+  var matches = getBrowseMatches();
+  var shown = matches.slice(0, browseLimit);
+  $('browse-count').textContent = '匹配 ' + matches.length + ' 题（展示 ' + shown.length + ' 题）';
+  $('browse-more').hidden = shown.length >= matches.length;
+
+  var cards = [];
+  for (var i = 0; i < shown.length; i++) {
+    (function (q) {
+      var card = document.createElement('article');
+      card.className = 'browse-card';
+      var top = document.createElement('div');
+      top.className = 'browse-top';
+      var tag = document.createElement('span');
+      tag.className = 'tag-pill';
+      tag.textContent = '题集 ' + q.set + ' · ' + chapters[q.set - 1] + ' · 第 ' + q.number + ' 题';
+
+      var acts = document.createElement('div');
+      acts.className = 'q-meta-btns';
+      var inWrong = contains(state.wrong, q.id);
+      var inStar = contains(state.stars, q.id);
+      var wBtn = makeButton(inWrong ? '✓ 已在错题本' : '+ 错题', 'chip-btn is-rose', '', '');
+      wBtn.setAttribute('aria-pressed', String(inWrong));
+      var sBtn = makeButton(inStar ? '★ 已收藏' : '☆ 收藏', 'chip-btn is-amber', '', '');
+      sBtn.setAttribute('aria-pressed', String(inStar));
+
+      wBtn.addEventListener('click', function () {
+        var next = !contains(state.wrong, q.id);
+        state.wrong = setMembership(state.wrong, q.id, next);
+        save();
+        wBtn.textContent = next ? '✓ 已在错题本' : '+ 错题';
+        wBtn.setAttribute('aria-pressed', String(next));
+        updateReviewShortcuts();
+        if (browseScope === 'wrong') renderBrowse();
+      });
+      sBtn.addEventListener('click', function () {
+        var next = !contains(state.stars, q.id);
+        state.stars = setMembership(state.stars, q.id, next);
+        save();
+        sBtn.textContent = next ? '★ 已收藏' : '☆ 收藏';
+        sBtn.setAttribute('aria-pressed', String(next));
+        updateReviewShortcuts();
+        if (browseScope === 'star') renderBrowse();
+      });
+      var practice = makeButton('练习此题', 'chip-btn is-indigo', 'single-question', q.id);
+      practice.addEventListener('click', function () { startSingleQuestion(q.id); });
+      acts.appendChild(practice);
+      acts.appendChild(wBtn);
+      acts.appendChild(sBtn);
+      top.appendChild(tag);
+      top.appendChild(acts);
+
+      var stem = document.createElement('div');
+      stem.className = 'stem';
+      stem.style.fontSize = '16px';
+      stem.innerHTML = q.stem;
+      decorateCode(stem);
+
+      var ul = document.createElement('ul');
+      ul.className = 'browse-opts';
+      var optRows = [];
+      for (var k = 0; k < 4; k++) {
+        var li = document.createElement('li');
+        if (browseShowAns && LETTERS[k] === q.answer) li.className = 'is-ans';
+        var keyEl = document.createElement('span');
+        keyEl.className = 'browse-opt-k';
+        keyEl.textContent = LETTERS[k];
+        var valEl = document.createElement('div');
+        valEl.style.flex = '1';
+        valEl.style.minWidth = '0';
+        valEl.innerHTML = q.options[k];
+        decorateCode(valEl);
+        li.appendChild(keyEl);
+        li.appendChild(valEl);
+        ul.appendChild(li);
+        optRows.push(li);
+      }
+
+      var ansBox = document.createElement('div');
+      ansBox.className = 'browse-ans';
+      function fillAns() {
+        var ansIdx = LETTERS.indexOf(q.answer);
+        if (ansIdx !== -1 && optRows[ansIdx]) optRows[ansIdx].className = 'is-ans';
+        setChildren(ansBox, []);
+        var strong = document.createElement('strong');
+        strong.textContent = '参考答案：' + q.answer;
+        ansBox.appendChild(strong);
+        if (q.explanation) {
+          var expP = document.createElement('p');
+          expP.className = 'browse-ans-exp';
+          var expLbl = document.createElement('strong');
+          expLbl.textContent = '解析：';
+          expP.appendChild(expLbl);
+          expP.appendChild(document.createTextNode(q.explanation));
+          ansBox.appendChild(expP);
+        }
+        if (q.note) {
+          var p = document.createElement('p');
+          p.className = 'browse-ans-note';
+          var noteLbl = document.createElement('strong');
+          noteLbl.textContent = '校对备注：';
+          p.appendChild(noteLbl);
+          p.appendChild(document.createTextNode(q.note));
+          ansBox.appendChild(p);
+        }
+      }
+      if (browseShowAns) fillAns();
+      else {
+        var revealBtn = makeButton('点击查看答案与解析', 'btn sm soft', '', '');
+        revealBtn.addEventListener('click', fillAns);
+        ansBox.appendChild(revealBtn);
+      }
+      card.appendChild(top);
+      card.appendChild(stem);
+      card.appendChild(ul);
+      card.appendChild(ansBox);
+      cards.push(card);
+    })(shown[i]);
+  }
+  setChildren($('browse-list'), cards);
+}
+
+/* ========= 频道 2：编程题 ========= */
+function renderProgHome() {
+  var mastered = state.progMastered.length;
+  var circ = 2 * Math.PI * 35;
+  $('prog-hero-solved').textContent = String(mastered);
+  $('prog-hero-ring').style.strokeDashoffset = String(circ * (1 - mastered / progData.questions.length));
+
+  $('prog-review-count').textContent = String(state.progReview.length);
+  $('prog-star-count').textContent = String(state.progStars.length);
+  $('prog-start-review').disabled = !state.progReview.length;
+  $('prog-start-star').disabled = !state.progStars.length;
+
+  var pa = state.progActive;
+  $('prog-resume-strip').hidden = !pa;
+  if (pa) {
+    $('prog-resume-sub').textContent = (pa.title || '编程练习') + ' · 第 ' + (pa.index + 1) + ' / ' + pa.ids.length + ' 题';
+  }
+
+  var kw = $('prog-search').value.trim().toLowerCase();
+  if (kw) {
+    $('prog-topics-grid').hidden = true;
+    $('prog-search-results').hidden = false;
+    var hits = [];
+    for (var i = 0; i < progData.questions.length; i++) {
+      var q = progData.questions[i];
+      var hay = (q.title + ' ' + q.prompt + ' ' + q.tags.join(' ') + ' ' + q.solutions[0].code).toLowerCase();
+      if (hay.indexOf(kw) === -1) continue;
+      (function (item) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'prog-search-item';
+        var left = document.createElement('div');
+        left.style.minWidth = '0';
+        var t = document.createElement('div');
+        t.style.fontWeight = '700';
+        t.textContent = progTopicById[item.topic].name + ' · ' + item.title;
+        var s = document.createElement('div');
+        s.className = 'muted';
+        s.style.fontSize = '12.5px';
+        s.textContent = item.tags.join(' · ');
+        left.appendChild(t);
+        left.appendChild(s);
+        var arr = document.createElement('span');
+        arr.className = 'set-tail';
+        arr.innerHTML = SVG_CHEVRON;
+        btn.appendChild(left);
+        btn.appendChild(arr);
+        btn.addEventListener('click', function () {
+          startProgSession('搜索：' + item.title, [item.id]);
+        });
+        hits.push(btn);
+      })(q);
+    }
+    if (!hits.length) {
+      var none = document.createElement('p');
+      none.className = 'muted';
+      none.textContent = '未找到匹配的编程题';
+      hits.push(none);
+    }
+    setChildren($('prog-search-results'), hits);
+    return;
+  }
+
+  $('prog-topics-grid').hidden = false;
+  $('prog-search-results').hidden = true;
+
+  var topicCards = [];
+  for (var ti2 = 0; ti2 < progData.topics.length; ti2++) {
+    (function (topic) {
+      var total = 0;
+      var done = 0;
+      var rev = 0;
+      var ids = [];
+      for (var j = 0; j < progData.questions.length; j++) {
+        var qq = progData.questions[j];
+        if (qq.topic === topic.id) {
+          total++;
+          ids.push(qq.id);
+          if (contains(state.progMastered, qq.id)) done++;
+          if (contains(state.progReview, qq.id)) rev++;
+        }
+      }
+      var card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'set-card';
+
+      var num = document.createElement('span');
+      num.className = 'set-num';
+      num.textContent = 'P' + topic.id;
+
+      var info = document.createElement('div');
+      info.className = 'set-info';
+      var nameEl = document.createElement('div');
+      nameEl.className = 'set-name';
+      nameEl.textContent = topic.name;
+
+      var sub = document.createElement('div');
+      sub.className = 'set-sub';
+      var s1 = document.createElement('span');
+      s1.textContent = total + ' 题 · 已掌握 ' + done;
+      sub.appendChild(s1);
+      if (rev > 0) {
+        var sr = document.createElement('span');
+        sr.className = 'set-wrong-dot';
+        sr.textContent = '待复习 ' + rev;
+        sub.appendChild(sr);
+      }
+
+      var bar = document.createElement('div');
+      bar.className = 'mini-bar';
+      var fill = document.createElement('div');
+      fill.className = 'mini-bar-fill';
+      fill.style.width = Math.round(done * 100 / total) + '%';
+      bar.appendChild(fill);
+
+      info.appendChild(nameEl);
+      info.appendChild(sub);
+      info.appendChild(bar);
+
+      var tail = document.createElement('span');
+      tail.className = 'set-tail';
+      tail.innerHTML = SVG_CHEVRON;
+
+      card.appendChild(num);
+      card.appendChild(info);
+      card.appendChild(tail);
+
+      card.addEventListener('click', function () {
+        startProgSession(topic.name, progOrder === 'shuffle' ? shuffle(ids) : ids);
+      });
+      topicCards.push(card);
+    })(progData.topics[ti2]);
+  }
+  setChildren($('prog-topics-grid'), topicCards);
+}
+
+function startProgSession(title, ids) {
+  if (!ids.length) return;
+  state.progActive = { title: title, ids: ids, index: 0 };
+  save();
+  openProgSession();
+}
+
+function openProgSession() {
+  if (!state.progActive) return;
+  if (!progData) {
+    var session = state.progActive;
+    ensureProgData().then(function () {
+      if (state.progActive === session) openProgSession();
+    }, function () { showToast('题库加载失败，请重试'); });
+    return;
+  }
+  stopExamTimer();
+  studyKind = 'prog';
+  $('home').hidden = true;
+  $('study').hidden = false;
+  $('mobile-bar').hidden = false;
+  $('brand').hidden = true;
+  $('top-study-left').hidden = false;
+  $('top-progress-track').hidden = false;
+  $('finish').hidden = true;
+  $('result').hidden = true;
+  document.body.className = 'in-study';
+  updateTimerDisplay();
+  renderProgStudy();
+  loadPythonRuntime().catch(function () {});
+  window.scrollTo(0, 0);
+}
+
+function getBlankState(qid, solIdx, blankCount) {
+  var key = qid + '_' + solIdx;
+  if (!hasOwn(progBlanksState, key)) {
+    var vals = [];
+    var st = [];
+    for (var i = 0; i < blankCount; i++) { vals.push(''); st.push(''); }
+    progBlanksState[key] = {
+      vals: vals,
+      status: st,
+      activeBlank: 0,
+      showDraftRef: false,
+      draftText: ''
+    };
+  }
+  return progBlanksState[key];
+}
+
+function normalizePyExpr(s) {
+  return s.trim().replace(/\s*([=+\-*/%<>!,:()[\]])\s*/g, '$1').replace(/\s+/g, ' ');
+}
+
+function splitCodeByBlanks(code, blanks) {
+  var occ = [];
+  for (var i = 0; i < blanks.length; i++) {
+    var idx = code.indexOf(blanks[i]);
+    if (idx !== -1) occ.push({ start: idx, end: idx + blanks[i].length, blankIdx: i, text: blanks[i] });
+  }
+  occ.sort(function (a, b) { return a.start - b.start; });
+  var segs = [];
+  var pos = 0;
+  for (var j = 0; j < occ.length; j++) {
+    if (occ[j].start > pos) segs.push({ type: 'text', value: code.slice(pos, occ[j].start) });
+    segs.push({ type: 'blank', blankIdx: occ[j].blankIdx, value: occ[j].text });
+    pos = occ[j].end;
+  }
+  if (pos < code.length) segs.push({ type: 'text', value: code.slice(pos) });
+  return segs;
+}
+
+function loadPythonScript(id, src) {
+  var embedded = $(id);
+  return new Promise(function (resolve, reject) {
+    var script = document.createElement('script');
+    if (embedded) {
+      script.text = embedded.textContent;
+      document.head.appendChild(script);
+      script.remove();
+      resolve();
+      return;
+    }
+    script.onload = function () { script.remove(); resolve(); };
+    script.onerror = function () {
+      script.remove();
+      reject(new Error('无法加载 Python 运行库'));
+    };
+    script.src = src;
+    document.head.appendChild(script);
+  });
+}
+
+function loadPythonRuntime() {
+  if (!pythonRuntimePromise) {
+    pythonRuntimePromise = Promise.resolve().then(function () {
+      if (typeof Sk === 'undefined' || !Sk.misceval) {
+        return loadPythonScript('skulpt-core', 'vendor/skulpt-1.2.0.min.js');
+      }
+    }).then(function () {
+      if (typeof Sk === 'undefined' || !Sk.misceval) throw new Error('Python 解释器初始化失败');
+      if (!Sk.builtinFiles || !Sk.builtinFiles.files) {
+        return loadPythonScript('skulpt-std', 'vendor/skulpt-stdlib-1.2.0.js');
+      }
+    }).then(function () {
+      if (!Sk.builtinFiles || !Sk.builtinFiles.files) throw new Error('Python 标准库初始化失败');
+      initSkulptShims();
+    }).catch(function (err) {
+      pythonRuntimePromise = null;
+      throw err;
+    });
+  }
+  return pythonRuntimePromise;
+}
+
+function initSkulptShims() {
+  if (skulptShimsReady) return;
+  if (typeof Sk === 'undefined' || !Sk.builtinFiles || !Sk.builtinFiles.files) return;
+  var ojShims = JSON.parse($('oj-shims').textContent);
+  for (var k in ojShims) {
+    if (hasOwn(ojShims, k)) Sk.builtinFiles.files[k] = ojShims[k];
+  }
+  skulptShimsReady = true;
+}
+
+function cloneObj(src) {
+  var out = {};
+  if (!src) return out;
+  for (var k in src) {
+    if (hasOwn(src, k)) out[k] = src[k];
+  }
+  return out;
+}
+
+function getProgRunState(q, sol) {
+  if (!hasOwn(progRunState, q.id)) {
+    var tests = (sol && sol.tests) ? sol.tests : (q.tests || []);
+    var defStdin = (tests.length && tests[0].input) ? tests[0].input : '';
+    progRunState[q.id] = {
+      stdin: defStdin,
+      files: cloneObj(q.files || {}),
+      turtleAnimate: false,
+      lastRun: null,
+      judgeReport: null
+    };
+  }
+  return progRunState[q.id];
+}
+
+function normOjOut(s) {
+  var lines = String(s || '').replace(/\r\n/g, '\n').split('\n');
+  for (var i = 0; i < lines.length; i++) {
+    lines[i] = lines[i].replace(/[ \t]+$/g, '');
+  }
+  while (lines.length && lines[lines.length - 1] === '') lines.pop();
+  return lines.join('\n');
+}
+
+function adjustSkulptErrorLines(msg, prefixLines) {
+  return String(msg || '').replace(/line\s+(\d+)/gi, function (m, num) {
+    var n = parseInt(num, 10);
+    if (!isNaN(n) && n > prefixLines) return 'line ' + (n - prefixLines);
+    return m;
+  });
+}
+
+var ojRunning = false;
+var ojRunSeq = 0;
+var pythonExecuting = false;
+var draftSaveTimer = null;
+
+function scheduleDraftSave() {
+  if (draftSaveTimer) clearTimeout(draftSaveTimer);
+  draftSaveTimer = setTimeout(function () {
+    draftSaveTimer = null;
+    save();
+  }, 350);
+}
+
+function flushDraftSave() {
+  if (draftSaveTimer) {
+    clearTimeout(draftSaveTimer);
+    draftSaveTimer = null;
+    save();
+  }
+}
+
+function cancelOjPending() {
+  ojRunSeq++;
+  ojRunning = false;
+  setOjButtonsBusy(false);
+}
+
+function pythonRunError(error, loadFailed) {
+  return { ok: false, tle: false, loadFailed: Boolean(loadFailed), stdout: '',
+    error: error, written: {}, elapsedMs: 0 };
+}
+
+function runPythonCode(code, stdinText, vfiles, opts, seq) {
+  return loadPythonRuntime().then(function () {
+    if (seq !== undefined && seq !== ojRunSeq) return;
+    if (pythonExecuting) return pythonRunError('还有一段代码在运行，请稍候再试。');
+    pythonExecuting = true;
+    return Promise.resolve().then(function () {
+      return executePythonCode(code, stdinText, vfiles, opts);
+    }).catch(function (err) {
+      return pythonRunError(String(err));
+    }).finally(function () {
+      pythonExecuting = false;
+    });
+  }, function () {
+    return pythonRunError('Python 运行库加载失败，请检查网络后再试。', true);
+  });
+}
+
+function prepareInteractiveCode(code) {
+  // 保留解释器示例的行号，把裸表达式的值显示出来。
+  var lines = code.replace(/\r\n/g, '\n').split('\n');
+  for (var start = 0; start < lines.length;) {
+    if (!/^>>>/.test(lines[start])) { start++; continue; }
+    var end = start + 1;
+    while (end < lines.length && !/^>>>/.test(lines[end])) end++;
+    lines[start] = lines[start].replace(/^>>> ?/, '');
+    for (var i = start + 1; i < end; i++) lines[i] = lines[i].replace(/^\.\.\. ?/, '');
+    var command = lines.slice(start, end).join('\n');
+    try {
+      var parsed = Sk.parse('<stdin>', command);
+      var ast = Sk.astFromParse(parsed.cst, '<stdin>', parsed.flags);
+      if (end === start + 1 && ast.body.length === 1 && ast.body[0]._astname === 'Expr') {
+        lines[start] = '__cx_echo(' + lines[start] + ')';
+      }
+    } catch (err) {
+      // 让正式执行报告无效命令的错误与行号。
+    }
+    start = end;
+  }
+  return lines.join('\n');
+}
+
+function executePythonCode(code, stdinText, vfiles, opts) {
+  var t0 = Date.now();
+  var stdout = '';
+  var isMcq = Boolean(opts && opts.mcq);
+  var outputLimit = isMcq ? 16000 : Infinity;
+  var truncated = false;
+  function captureOutput(text) {
+    var room = outputLimit - stdout.length;
+    if (text.length > room) truncated = true;
+    if (room > 0) stdout += text.slice(0, room);
+  }
+  function getOutput() {
+    return stdout + (truncated ? '\n（输出过长，已截断）' : '');
+  }
+  var rawStdin = String(stdinText || '');
+  var hasStdin = rawStdin.length > 0;
+  var lines = rawStdin.replace(/\r\n/g, '\n').split('\n');
+  var lineIdx = 0;
+  var isTurtle = Boolean(opts && opts.turtleTarget);
+
+  Sk._ojVFiles = cloneObj(vfiles);
+  Sk._ojWritten = {};
+
+  if (isTurtle) {
+    var el = opts.turtleTarget;
+    try { delete el.turtleInstance; } catch (e1) { el.turtleInstance = null; }
+    setChildren(el, []);
+    var rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+    var cw = Math.max(260, Math.floor((rect && rect.width) || el.clientWidth || 300));
+    var ch = Math.max(240, Math.floor((rect && rect.height) || el.clientHeight || 300));
+    var worldScale = Math.max(1, 520 / cw, 520 / ch);
+    Sk.TurtleGraphics = {
+      target: el,
+      width: cw,
+      height: ch,
+      worldWidth: Math.round(cw * worldScale),
+      worldHeight: Math.round(ch * worldScale),
+      animate: Boolean(opts && opts.animate)
+    };
+  } else {
+    Sk.TurtleGraphics = {};
+  }
+
+  Sk.configure({
+    output: captureOutput,
+    read: function (x) {
+      if (typeof Sk.builtinFiles === 'undefined' || typeof Sk.builtinFiles.files[x] === 'undefined') {
+        throw new Error("File not found: '" + x + "'");
+      }
+      return Sk.builtinFiles.files[x];
+    },
+    inputfun: function (promptText) {
+      if (isMcq && promptText) captureOutput(String(promptText));
+      if (!hasStdin || lineIdx >= lines.length) {
+        throw new Sk.builtin.EOFError('EOF when reading a line');
+      }
+      return lines[lineIdx++];
+    },
+    inputfunTakesPrompt: isMcq,
+    __future__: Sk.python3,
+    execLimit: isMcq ? 2500 : isTurtle ? (opts && opts.animate ? null : 10000) : 6000
+  });
+
+  var source = String(code || '');
+  var prefix = 'from _oj_shims import oj_open as open, oj_eval as eval\n';
+  var prefixLines = 1;
+  if (isMcq && /^>>>/.test(source)) {
+    source = prepareInteractiveCode(source);
+    prefix += 'def __cx_echo(value):\n    if value is not None: print(repr(value))\n';
+    prefixLines += 2;
+  }
+  var wrapped = prefix + source;
+  return Sk.misceval.asyncToPromise(function () {
+    return Sk.importMainWithBody('<stdin>', false, wrapped, true);
+  }).then(function () {
+    return {
+      ok: true,
+      tle: false,
+      stdout: getOutput(),
+      error: '',
+      written: cloneObj(Sk._ojWritten),
+      elapsedMs: Date.now() - t0
+    };
+  }, function (err) {
+    var errStr = adjustSkulptErrorLines(err, prefixLines);
+    var isTle = errStr.indexOf('TimeLimitError') !== -1 || errStr.indexOf('exceeded run time limit') !== -1;
+    return {
+      ok: false,
+      tle: isTle,
+      stdout: getOutput(),
+      error: isTle ? 'TLE · 运行超时（可能存在死循环或绘制耗时过长）' : errStr,
+      written: cloneObj(Sk._ojWritten),
+      elapsedMs: Date.now() - t0
+    };
+  });
+}
+
+function renderOjOutput(q, rs) {
+  var mount = $('oj-output-mount');
+  if (!mount) return;
+  setChildren(mount, []);
+  var res = rs.lastRun;
+  if (!res) return;
+
+  var panel = document.createElement('div');
+  panel.className = 'oj-output-panel';
+
+  var head = document.createElement('div');
+  head.className = 'oj-output-head';
+  var leftTxt = document.createElement('span');
+  leftTxt.textContent = q.judgeType === 'turtle' ? '绘图执行日志' : '运行输出';
+
+  var rightWrap = document.createElement('span');
+  rightWrap.style.display = 'inline-flex';
+  rightWrap.style.alignItems = 'center';
+  rightWrap.style.gap = '6px';
+
+  var msSpan = document.createElement('span');
+  msSpan.textContent = res.elapsedMs + ' ms';
+  var pill = document.createElement('span');
+  pill.className = 'oj-status-pill ' + (res.ok ? 'ok' : res.tle ? 'tle' : 'bad');
+  pill.textContent = res.ok ? '运行完成' : res.tle ? 'TLE 超时' : 'RE 运行报错';
+  rightWrap.appendChild(msSpan);
+  rightWrap.appendChild(pill);
+  head.appendChild(leftTxt);
+  head.appendChild(rightWrap);
+  panel.appendChild(head);
+
+  var writtenKeys = [];
+  for (var wk in res.written) {
+    if (hasOwn(res.written, wk)) writtenKeys.push(wk);
+  }
+
+  var pre = document.createElement('pre');
+  pre.className = 'oj-stdout';
+  if (res.stdout) {
+    pre.textContent = res.stdout;
+  } else if (res.ok) {
+    pre.textContent = q.judgeType === 'turtle'
+      ? '(绘图执行完毕，请查看上方画布效果)'
+      : writtenKeys.length
+        ? '(标准输出为空，已写入虚拟文件，见下方预览)'
+        : '(程序运行结束，无标准输出)';
+  } else {
+    pre.textContent = '(无标准输出)';
+  }
+  panel.appendChild(pre);
+
+  if (res.error) {
+    var errBox = document.createElement('pre');
+    errBox.className = 'oj-stderr';
+    errBox.textContent = res.error;
+    panel.appendChild(errBox);
+  }
+
+  for (var wi = 0; wi < writtenKeys.length; wi++) {
+    var fname = writtenKeys[wi];
+    var fbox = document.createElement('div');
+    fbox.className = 'oj-written-box';
+    var ftitle = document.createElement('div');
+    ftitle.className = 'oj-written-title';
+    ftitle.textContent = '生成文件：' + fname;
+    var fpre = document.createElement('pre');
+    fpre.className = 'oj-written-pre';
+    fpre.textContent = res.written[fname] || '(空文件)';
+    fbox.appendChild(ftitle);
+    fbox.appendChild(fpre);
+    panel.appendChild(fbox);
+  }
+
+  mount.appendChild(panel);
+}
+
+function renderOjJudge(q, rs) {
+  var mount = $('oj-judge-mount');
+  if (!mount) return;
+  setChildren(mount, []);
+  var rep = rs.judgeReport;
+  if (!rep) return;
+
+  var panel = document.createElement('div');
+  panel.className = 'oj-judge-panel';
+
+  var head = document.createElement('div');
+  head.className = 'oj-judge-head' + (rep.passedAll ? '' : ' is-fail');
+  var verdict = document.createElement('div');
+  verdict.className = 'oj-judge-verdict';
+  verdict.textContent = rep.passedAll
+    ? ('AC · 全部 ' + rep.cases.length + ' 个测试点通过')
+    : (rep.verdict + ' · 通过 ' + rep.passedCount + ' / ' + rep.cases.length + ' 个测试点');
+  head.appendChild(verdict);
+
+  if (rep.passedAll) {
+    var mastered = contains(state.progMastered, q.id);
+    var mBtn = makeButton(mastered ? '✓ 已标记掌握' : '✓ 一键标记已掌握', 'btn sm ' + (mastered ? 'soft' : 'green'), '', '');
+    mBtn.addEventListener('click', function () {
+      state.progMastered = setMembership(state.progMastered, q.id, true);
+      state.progReview = setMembership(state.progReview, q.id, false);
+      save();
+      renderProgStudy();
+      showToast('已标记为「已掌握」');
+    });
+    head.appendChild(mBtn);
+  }
+  panel.appendChild(head);
+
+  var list = document.createElement('div');
+  list.className = 'oj-case-list';
+  for (var i = 0; i < rep.cases.length; i++) {
+    var c = rep.cases[i];
+    var card = document.createElement('div');
+    card.className = 'oj-case-card';
+    var top = document.createElement('div');
+    top.className = 'oj-case-top';
+    var lbl = document.createElement('span');
+    lbl.textContent = (i + 1) + '. ' + c.label;
+    var badge = document.createElement('span');
+    badge.className = 'oj-status-pill ' + (c.status === 'AC' ? 'ok' : c.status === 'TLE' ? 'tle' : 'bad');
+    badge.textContent = c.status + ' · ' + c.elapsedMs + 'ms';
+    top.appendChild(lbl);
+    top.appendChild(badge);
+    card.appendChild(top);
+
+    if (c.status !== 'AC') {
+      var diff = document.createElement('div');
+      diff.className = 'oj-case-diff';
+      var rows = [
+        ['输入', c.input || '(无)'],
+        ['期望输出' + (q.checkFile ? ' (' + q.checkFile + ')' : ''), c.expected],
+        ['实际输出' + (q.checkFile ? ' (' + q.checkFile + ')' : ''), c.actual]
+      ];
+      for (var ri = 0; ri < rows.length; ri++) {
+        var row = document.createElement('div');
+        row.className = 'oj-diff-row';
+        var dl = document.createElement('span');
+        dl.className = 'oj-diff-label';
+        dl.textContent = rows[ri][0];
+        var dp = document.createElement('pre');
+        dp.className = 'oj-diff-pre';
+        dp.textContent = rows[ri][1];
+        row.appendChild(dl);
+        row.appendChild(dp);
+        diff.appendChild(row);
+      }
+      card.appendChild(diff);
+    }
+    list.appendChild(card);
+  }
+  panel.appendChild(list);
+  mount.appendChild(panel);
+}
+
+function setOjButtonsBusy(busy) {
+  var ids = ['oj-run-btn', 'oj-submit-btn', 'oj-clear-canvas-btn'];
+  for (var i = 0; i < ids.length; i++) {
+    var b = $(ids[i]);
+    if (b) b.disabled = busy;
+  }
+}
+
+function runSelfTest(q, sol) {
+  if (ojRunning) { showToast('正在执行中，请稍候...'); return; }
+  flushDraftSave();
+  var code = hasOwn(state.progDrafts, q.id) ? state.progDrafts[q.id] : '';
+  if (!code.trim()) {
+    showToast('代码为空，可先点「填入参考代码」试跑');
+    return;
+  }
+  var rs = getProgRunState(q, sol);
+  var seq = ++ojRunSeq;
+  ojRunning = true;
+  setOjButtonsBusy(true);
+
+  var canvasEl = q.judgeType === 'turtle' ? $('oj-turtle-canvas') : null;
+  runPythonCode(code, rs.stdin, rs.files, canvasEl ? { turtleTarget: canvasEl, animate: Boolean(rs.turtleAnimate) } : {}, seq).then(function (res) {
+    if (seq !== ojRunSeq) return;
+    ojRunning = false;
+    setOjButtonsBusy(false);
+    rs.lastRun = res;
+    renderOjOutput(q, rs);
+  });
+}
+
+function updateProgHeaderAndNav() {
+  var p = state.progActive;
+  if (!p) return;
+  var curQ = allProgById[p.ids[p.index]];
+  var isMockPaper = Boolean(p.isMock || (curQ && curQ.isMock));
+  if (isMockPaper) {
+    var maxSc = (mockExam && mockExam.totalScore) ? mockExam.totalScore : 60;
+    $('status-text').textContent = '模拟卷得分 ' + calcMockScore() + ' / ' + maxSc + ' 分';
+  } else {
+    $('status-text').textContent = '已掌握 ' + state.progMastered.length + ' / 40 题';
+  }
+  refreshVisibleNav();
+}
+
+function renderProgNav(p) {
+  var curQ = allProgById[p.ids[p.index]];
+  var isMockPaper = Boolean(p.isMock || (curQ && curQ.isMock));
+  var nav = $('nav');
+  var nodes = [];
+  for (var i = 0; i < p.ids.length; i++) {
+    var qid = p.ids[i];
+    var mq = allProgById[qid];
+    var isM = isMockPaper ? contains(state.mockPassed, qid) : contains(state.progMastered, qid);
+    var isR = !isMockPaper && contains(state.progReview, qid);
+    var cls = 'nav-item' + (isR ? ' incorrect' : isM ? ' right' : '');
+    var label = (isMockPaper && mq && mq.codeId) ? mq.codeId : String(i + 1);
+    var el = makeButton(label, cls, 'index', i);
+    if (i === p.index) el.setAttribute('aria-current', 'true');
+    nodes.push(el);
+  }
+  setChildren(nav, nodes);
+}
+
+function submitJudge(q, sol) {
+  if (ojRunning) { showToast('正在执行中，请稍候...'); return; }
+  flushDraftSave();
+  var code = hasOwn(state.progDrafts, q.id) ? state.progDrafts[q.id] : '';
+  if (!code.trim()) {
+    showToast('请先编写代码或填入参考答案再提交');
+    return;
+  }
+  var tests = (sol && sol.tests) ? sol.tests : (q.tests || []);
+  if (!tests.length) {
+    runSelfTest(q, sol);
+    return;
+  }
+
+  var rs = getProgRunState(q, sol);
+  var seq = ++ojRunSeq;
+  ojRunning = true;
+  setOjButtonsBusy(true);
+
+  var results = [];
+  var passedCount = 0;
+  var firstFailVerdict = '';
+  var idx = 0;
+
+  function nextCase() {
+    if (seq !== ojRunSeq) return;
+    if (idx >= tests.length) {
+      ojRunning = false;
+      setOjButtonsBusy(false);
+      rs.judgeReport = {
+        passedAll: passedCount === tests.length,
+        passedCount: passedCount,
+        verdict: firstFailVerdict || 'AC',
+        cases: results
+      };
+      if (rs.judgeReport.passedAll && q.isMock) {
+        state.mockPassed = setMembership(state.mockPassed, q.id, true);
+        save();
+        updateProgHeaderAndNav();
+      }
+      renderOjJudge(q, rs);
+      if (rs.judgeReport.passedAll) {
+        showToast(q.isMock ? ('AC · 已计入模拟卷 +' + (q.score || 0) + ' 分！') : 'AC · 全部测试点通过！');
+      } else {
+        showToast(rs.judgeReport.verdict + ' · 请查看差异详情');
+      }
+      return;
+    }
+    var tc = tests[idx++];
+    runPythonCode(code, tc.input || '', q.files || {}, {}, seq).then(function (res) {
+      if (seq !== ojRunSeq) return;
+      if (res.loadFailed) {
+        ojRunning = false;
+        setOjButtonsBusy(false);
+        showToast(res.error);
+        return;
+      }
+      var status = 'AC';
+      var normStdout = normOjOut(res.stdout);
+      var rawAct = q.checkFile
+        ? (hasOwn(res.written, q.checkFile) ? res.written[q.checkFile] : '(未生成文件 ' + q.checkFile + ')')
+        : res.stdout;
+      var normAct = normOjOut(rawAct);
+      var expText = '';
+      var dispAct = normAct || '(空输出)';
+
+      if (!res.ok) {
+        status = res.tle ? 'TLE' : 'RE';
+        expText = tc.expectedPattern ? ('正则匹配：' + tc.expectedPattern) : normOjOut(tc.expected);
+        dispAct = res.error + (normStdout ? ('\n--- 标准输出 ---\n' + normStdout) : '');
+      } else if (q.judgeType === 'format') {
+        expText = '符合格式：' + tc.expectedPattern;
+        var re = new RegExp(tc.expectedPattern);
+        if (!re.test(normAct)) status = 'WA';
+      } else {
+        expText = normOjOut(tc.expected);
+        if (normAct !== expText) status = 'WA';
+        if (tc.expectedStdout !== undefined) {
+          var expSo = normOjOut(tc.expectedStdout);
+          if (normStdout !== expSo) status = 'WA';
+          if (status !== 'AC') {
+            expText = 'stdout: ' + expSo + '\n--- ' + q.checkFile + ' ---\n' + expText;
+            dispAct = 'stdout: ' + (normStdout || '(空)') + '\n--- ' + q.checkFile + ' ---\n' + (normAct || '(空)');
+          }
+        }
+      }
+
+      if (status === 'AC') passedCount++;
+      else if (!firstFailVerdict) firstFailVerdict = status;
+
+      results.push({
+        label: tc.label || ('测试点 ' + idx),
+        status: status,
+        input: tc.input || '',
+        expected: expText,
+        actual: dispAct,
+        elapsedMs: res.elapsedMs
+      });
+      nextCase();
+    });
+  }
+
+  nextCase();
+}
+
+function renderProgCodeStage(q) {
+  var stage = $('prog-code-stage');
+  setChildren(stage, []);
+
+  var sIdx = hasOwn(progSolIndex, q.id) ? progSolIndex[q.id] : 0;
+  if (sIdx >= q.solutions.length) sIdx = 0;
+  var sol = q.solutions[sIdx];
+  var st = getBlankState(q.id, sIdx, sol.blanks.length);
+
+  /* 多解法切换 */
+  var solSw = $('prog-sol-switch');
+  if (q.solutions.length > 1) {
+    solSw.hidden = false;
+    var sBtns = [];
+    for (var si = 0; si < q.solutions.length; si++) {
+      (function (idx, lbl) {
+        var b = makeButton(lbl, 'pill-opt' + (idx === sIdx ? ' is-active' : ''), '', '');
+        b.addEventListener('click', function () {
+          progSolIndex[q.id] = idx;
+          renderProgCodeStage(q);
+        });
+        sBtns.push(b);
+      })(si, q.solutions[si].label);
+    }
+    setChildren(solSw, sBtns);
+  } else {
+    solSw.hidden = true;
+  }
+
+  /* 练习模式胶囊同步 */
+  var mBtns = $('prog-mode-switch').querySelectorAll('[data-pmode]');
+  for (var mi = 0; mi < mBtns.length; mi++) {
+    var pm = mBtns[mi].getAttribute('data-pmode');
+    mBtns[mi].className = 'pill-opt' + (pm === progPracticeMode ? ' is-active' : '');
+  }
+
+  if (progPracticeMode === 'full') {
+    var fullActs = document.createElement('div');
+    fullActs.className = 'oj-action-bar';
+    var loadBtn = makeButton('▶ 载入到编辑器运行', 'btn primary sm', '', '');
+    loadBtn.addEventListener('click', function () {
+      state.progDrafts[q.id] = sol.code;
+      save();
+      progPracticeMode = 'run';
+      renderProgCodeStage(q);
+      showToast('已载入参考代码，可直接运行');
+    });
+    fullActs.appendChild(loadBtn);
+    stage.appendChild(fullActs);
+    stage.appendChild(buildCodeCard(sol.code, sol.label, sol.blanks));
+    return;
+  }
+
+  if (progPracticeMode === 'run') {
+    var rs = getProgRunState(q, sol);
+    if (q.isMock && !hasOwn(state.progDrafts, q.id) && q.starterCode) {
+      state.progDrafts[q.id] = q.starterCode;
+      save();
+    }
+    var curCode = hasOwn(state.progDrafts, q.id) ? state.progDrafts[q.id] : '';
+
+    var edWrap = document.createElement('div');
+    edWrap.className = 'oj-editor-wrap';
+    var edHead = document.createElement('div');
+    edHead.className = 'code-head';
+    var edLeft = document.createElement('div');
+    edLeft.className = 'code-head-left';
+    var dots = document.createElement('span');
+    dots.className = 'code-dots';
+    dots.innerHTML = '<i></i><i></i><i></i>';
+    edLeft.appendChild(dots);
+    edLeft.appendChild(document.createTextNode(q.isMock ? 'Python 3 · 官方骨架模板（在 ...... 处补全）' : 'Python 3 在线编辑器 · 本地自动保存'));
+
+    var headActs = document.createElement('div');
+    headActs.className = 'oj-head-actions';
+    var tplBtn = q.isMock ? makeButton('恢复官方模板', 'copy-btn', '', '') : null;
+    var fillBtn = makeButton(q.isMock ? '填入官方答案' : '填入参考代码', 'copy-btn', '', '');
+    var clearCodeBtn = makeButton('清空', 'copy-btn', '', '');
+    var copyEdBtn = makeButton('复制', 'copy-btn', '', '');
+    if (tplBtn) headActs.appendChild(tplBtn);
+    headActs.appendChild(fillBtn);
+    headActs.appendChild(clearCodeBtn);
+    headActs.appendChild(copyEdBtn);
+    edHead.appendChild(edLeft);
+    edHead.appendChild(headActs);
+
+    var edBody = document.createElement('div');
+    edBody.className = 'oj-editor-body';
+    var gutter = document.createElement('div');
+    gutter.className = 'oj-gutter';
+    gutter.setAttribute('aria-hidden', 'true');
+    var codeArea = document.createElement('div');
+    codeArea.className = 'oj-code-area';
+    var hlLayer = document.createElement('pre');
+    hlLayer.className = 'oj-hl-layer';
+    hlLayer.setAttribute('aria-hidden', 'true');
+    var hlCode = document.createElement('code');
+    hlCode.id = 'oj-hl-code';
+    hlLayer.appendChild(hlCode);
+
+    var ta = document.createElement('textarea');
+    ta.id = 'oj-code-editor';
+    ta.className = 'oj-textarea';
+    ta.placeholder = q.isMock
+      ? '# 请参考官方模板，在 ...... 处补全 Python 3 代码...\n# 支持 Tab 缩进 4 空格，Ctrl+Enter 快速运行。'
+      : '# 在此编写 Python 3 代码...\n# 支持 Tab 缩进 4 空格，Ctrl+Enter 快速运行；点右上方「填入参考代码」可直接加载题库答案。';
+    ta.value = curCode;
+    ta.setAttribute('autocomplete', 'off');
+    ta.setAttribute('autocapitalize', 'off');
+    ta.setAttribute('spellcheck', 'false');
+
+    function syncOjEditor() {
+      var val = ta.value || '';
+      var disp = val + (val.slice(-1) === '\n' ? ' ' : '');
+      setChildren(hlCode, []);
+      if (disp) {
+        var frag = document.createDocumentFragment();
+        appendHighlightedText(frag, disp);
+        hlCode.appendChild(frag);
+      }
+      var lines = val ? val.split('\n') : [''];
+      var numText = '';
+      for (var li = 0; li < lines.length; li++) {
+        numText += (li + 1) + (li + 1 < lines.length ? '\n' : '');
+      }
+      gutter.textContent = numText;
+      var cs = window.getComputedStyle ? window.getComputedStyle(ta) : null;
+      var lh = cs ? parseFloat(cs.lineHeight) : 23;
+      if (!lh || isNaN(lh)) lh = 23;
+      var targetH = Math.max(210, Math.min(920, Math.ceil((lines.length + 1) * lh + 32)));
+      edBody.style.height = targetH + 'px';
+      hlLayer.scrollTop = ta.scrollTop;
+      hlLayer.scrollLeft = ta.scrollLeft;
+      gutter.scrollTop = ta.scrollTop;
+    }
+
+    ta.addEventListener('input', function () {
+      state.progDrafts[q.id] = ta.value;
+      syncOjEditor();
+      scheduleDraftSave();
+    });
+    ta.addEventListener('scroll', function () {
+      hlLayer.scrollTop = ta.scrollTop;
+      hlLayer.scrollLeft = ta.scrollLeft;
+      gutter.scrollTop = ta.scrollTop;
+    });
+    ta.addEventListener('blur', flushDraftSave);
+    ta.addEventListener('keydown', function (e) {
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        var s = ta.selectionStart;
+        var endPos = ta.selectionEnd;
+        ta.value = ta.value.slice(0, s) + '    ' + ta.value.slice(endPos);
+        ta.selectionStart = ta.selectionEnd = s + 4;
+        state.progDrafts[q.id] = ta.value;
+        syncOjEditor();
+        scheduleDraftSave();
+      } else if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+        var s2 = ta.selectionStart;
+        var e2 = ta.selectionEnd;
+        var lineStart = ta.value.lastIndexOf('\n', s2 - 1) + 1;
+        var curLine = ta.value.slice(lineStart, s2);
+        var mIndent = curLine.match(/^[ \t]*/);
+        var indent = mIndent ? mIndent[0] : '';
+        var trimmed = curLine.replace(/[ \t]+$/, '');
+        if (trimmed && trimmed.slice(-1) === ':') indent += '    ';
+        if (indent) {
+          e.preventDefault();
+          var ins = '\n' + indent;
+          ta.value = ta.value.slice(0, s2) + ins + ta.value.slice(e2);
+          ta.selectionStart = ta.selectionEnd = s2 + ins.length;
+          state.progDrafts[q.id] = ta.value;
+          syncOjEditor();
+          scheduleDraftSave();
+        }
+      } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        runSelfTest(q, sol);
+      }
+    });
+
+    if (tplBtn) {
+      tplBtn.addEventListener('click', function () {
+        ta.value = q.starterCode || '';
+        state.progDrafts[q.id] = ta.value;
+        save();
+        syncOjEditor();
+        showToast('已恢复官方 ...... 模板');
+      });
+    }
+    fillBtn.addEventListener('click', function () {
+      ta.value = sol.code;
+      state.progDrafts[q.id] = sol.code;
+      save();
+      syncOjEditor();
+      showToast(q.isMock ? '已填入官方参考答案' : '已填入参考代码');
+    });
+    clearCodeBtn.addEventListener('click', function () {
+      ta.value = '';
+      state.progDrafts[q.id] = '';
+      rs.lastRun = null;
+      rs.judgeReport = null;
+      save();
+      syncOjEditor();
+      renderOjOutput(q, rs);
+      renderOjJudge(q, rs);
+      ta.focus();
+    });
+    copyEdBtn.addEventListener('click', function () {
+      copyText(copyEdBtn, ta.value);
+    });
+
+    codeArea.appendChild(hlLayer);
+    codeArea.appendChild(ta);
+    edBody.appendChild(gutter);
+    edBody.appendChild(codeArea);
+    edWrap.appendChild(edHead);
+    edWrap.appendChild(edBody);
+    stage.appendChild(edWrap);
+    syncOjEditor();
+
+    var actBar = document.createElement('div');
+    actBar.className = 'oj-action-bar';
+    if (q.judgeType === 'turtle') {
+      var drawBtn = makeButton('▶ 运行绘图', 'btn primary', '', '');
+      drawBtn.id = 'oj-run-btn';
+      drawBtn.addEventListener('click', function () { runSelfTest(q, sol); });
+
+      var clrCanvasBtn = makeButton('清空画布', 'btn', '', '');
+      clrCanvasBtn.id = 'oj-clear-canvas-btn';
+      clrCanvasBtn.addEventListener('click', function () {
+        var cEl = $('oj-turtle-canvas');
+        if (cEl) setChildren(cEl, []);
+        rs.lastRun = null;
+        renderOjOutput(q, rs);
+      });
+
+      actBar.appendChild(drawBtn);
+      actBar.appendChild(clrCanvasBtn);
+
+      if (q.isMock) {
+        var isTurtleOk = contains(state.mockPassed, q.id);
+        var selfOkBtn = makeButton(
+          isTurtleOk ? ('✓ 绘图已自检通过（+' + (q.score || 5) + '分）') : ('✓ 绘图已自检通过（计 ' + (q.score || 5) + ' 分）'),
+          'btn ' + (isTurtleOk ? 'soft' : 'green'),
+          '',
+          ''
+        );
+        selfOkBtn.id = 'oj-mock-turtle-pass';
+        selfOkBtn.addEventListener('click', function () {
+          var next = !contains(state.mockPassed, q.id);
+          state.mockPassed = setMembership(state.mockPassed, q.id, next);
+          save();
+          updateProgHeaderAndNav();
+          selfOkBtn.className = 'btn ' + (next ? 'soft' : 'green');
+          selfOkBtn.textContent = next ? ('✓ 绘图已自检通过（+' + (q.score || 5) + '分）') : ('✓ 绘图已自检通过（计 ' + (q.score || 5) + ' 分）');
+          showToast(next ? ('已计入模拟卷 +' + (q.score || 5) + ' 分') : '已取消该题模拟得分');
+        });
+        actBar.appendChild(selfOkBtn);
+      }
+    } else {
+      var runBtn = makeButton('▶ 运行自测', 'btn primary', '', '');
+      runBtn.id = 'oj-run-btn';
+      runBtn.addEventListener('click', function () { runSelfTest(q, sol); });
+
+      var subBtn = makeButton('✓ 提交判题', 'btn green', '', '');
+      subBtn.id = 'oj-submit-btn';
+      subBtn.addEventListener('click', function () { submitJudge(q, sol); });
+
+      actBar.appendChild(runBtn);
+      actBar.appendChild(subBtn);
+    }
+    stage.appendChild(actBar);
+
+    if (q.judgeNote || (q.solutions.length > 1 && sol.tests)) {
+      var infoNote = document.createElement('div');
+      infoNote.className = 'oj-action-note';
+      infoNote.textContent = q.judgeNote || ('多解法提示：当前将按「' + sol.label + '」输出规范自动判题。');
+      stage.appendChild(infoNote);
+    }
+
+    if (q.judgeType === 'turtle') {
+      var tStage = document.createElement('div');
+      tStage.className = 'oj-turtle-stage';
+      var tHead = document.createElement('div');
+      tHead.className = 'oj-turtle-head';
+      var tTitle = document.createElement('span');
+      tTitle.textContent = 'Turtle 绘图画布';
+      var animLbl = document.createElement('label');
+      animLbl.style.display = 'inline-flex';
+      animLbl.style.alignItems = 'center';
+      animLbl.style.gap = '5px';
+      animLbl.style.cursor = 'pointer';
+      var animCb = document.createElement('input');
+      animCb.type = 'checkbox';
+      animCb.id = 'oj-turtle-anim';
+      animCb.checked = Boolean(rs.turtleAnimate);
+      animCb.addEventListener('change', function () { rs.turtleAnimate = Boolean(animCb.checked); });
+      var animTxt = document.createElement('span');
+      animTxt.textContent = '动画过程';
+      animLbl.appendChild(animCb);
+      animLbl.appendChild(animTxt);
+      tHead.appendChild(tTitle);
+      tHead.appendChild(animLbl);
+      var tCanvas = document.createElement('div');
+      tCanvas.id = 'oj-turtle-canvas';
+      tCanvas.className = 'oj-turtle-canvas';
+      tStage.appendChild(tHead);
+      tStage.appendChild(tCanvas);
+      stage.appendChild(tStage);
+    } else {
+      var drawer = document.createElement('details');
+      drawer.className = 'oj-io-drawer';
+      var sum = document.createElement('summary');
+      var fileCount = 0;
+      if (q.files) {
+        for (var fk in q.files) { if (hasOwn(q.files, fk)) fileCount++; }
+      }
+      sum.textContent = fileCount
+        ? ('自测输入 (stdin) 与预置虚拟文件（共 ' + fileCount + ' 个文件）')
+        : '自测标准输入 (stdin) · 运行自测时读取，提交判题自动使用题库样例';
+      drawer.appendChild(sum);
+
+      var ioBody = document.createElement('div');
+      ioBody.className = 'oj-io-body';
+
+      var sinWrap = document.createElement('div');
+      var sinLbl = document.createElement('div');
+      sinLbl.className = 'oj-io-label';
+      sinLbl.textContent = '标准输入 stdin（每行对应一次 input()）';
+      var sinTa = document.createElement('textarea');
+      sinTa.className = 'oj-io-textarea';
+      sinTa.placeholder = '若程序需要 input() 输入，请在此填写测试输入（多行输入按换行分隔）';
+      sinTa.value = rs.stdin;
+      sinTa.addEventListener('input', function () { rs.stdin = sinTa.value; });
+      sinWrap.appendChild(sinLbl);
+      sinWrap.appendChild(sinTa);
+      ioBody.appendChild(sinWrap);
+
+      if (fileCount) {
+        var resetFilesBtn = makeButton('恢复默认虚拟文件内容', 'btn sm', '', '');
+        resetFilesBtn.addEventListener('click', function () {
+          rs.files = cloneObj(q.files || {});
+          renderProgCodeStage(q);
+          showToast('已恢复默认测试文件');
+        });
+        ioBody.appendChild(resetFilesBtn);
+
+        for (var fKey in rs.files) {
+          if (!hasOwn(rs.files, fKey)) continue;
+          (function (fname) {
+            var fw = document.createElement('div');
+            var fl = document.createElement('div');
+            fl.className = 'oj-io-label';
+            fl.textContent = '虚拟文件：' + fname;
+            var fta = document.createElement('textarea');
+            fta.className = 'oj-io-textarea';
+            fta.value = rs.files[fname];
+            fta.addEventListener('input', function () { rs.files[fname] = fta.value; });
+            fw.appendChild(fl);
+            fw.appendChild(fta);
+            ioBody.appendChild(fw);
+          })(fKey);
+        }
+      }
+
+      drawer.appendChild(ioBody);
+      stage.appendChild(drawer);
+    }
+
+    var outMount = document.createElement('div');
+    outMount.id = 'oj-output-mount';
+    stage.appendChild(outMount);
+
+    var judgeMount = document.createElement('div');
+    judgeMount.id = 'oj-judge-mount';
+    stage.appendChild(judgeMount);
+
+    renderOjOutput(q, rs);
+    renderOjJudge(q, rs);
+    return;
+  }
+
+  /* 模式：核心挖空练 */
+  var wrap = document.createElement('div');
+  wrap.className = 'code-wrap';
+  var head = document.createElement('div');
+  head.className = 'code-head';
+  var left = document.createElement('div');
+  left.className = 'code-head-left';
+  var dots = document.createElement('span');
+  dots.className = 'code-dots';
+  dots.innerHTML = '<i></i><i></i><i></i>';
+  left.appendChild(dots);
+  left.appendChild(document.createTextNode('Python · 点击虚线框填入核心代码（共 ' + sol.blanks.length + ' 空）'));
+  var copyBtn = makeButton('复制参考代码', 'copy-btn', 'copy', '1');
+  copyBtn.addEventListener('click', function (e) {
+    e.stopPropagation();
+    copyText(copyBtn, sol.code);
+  });
+  head.appendChild(left);
+  head.appendChild(copyBtn);
+
+  var pre = document.createElement('pre');
+  pre.tabIndex = 0;
+  var codeEl = document.createElement('code');
+
+  var segs = splitCodeByBlanks(sol.code, sol.blanks);
+  for (var gi = 0; gi < segs.length; gi++) {
+    var seg = segs[gi];
+    if (seg.type === 'text') {
+      appendHighlightedText(codeEl, seg.value);
+    } else {
+      (function (bIdx, expected) {
+        var bStatus = st.status[bIdx];
+        var val = st.vals[bIdx];
+        var slot = document.createElement('button');
+        slot.type = 'button';
+        slot.className = 'blank-slot' +
+          (st.activeBlank === bIdx ? ' is-editing' : '') +
+          (bStatus === 'ok' ? ' is-ok' : bStatus === 'err' ? ' is-err' : bStatus === 'revealed' ? ' is-revealed' : '');
+        if (bStatus === 'revealed') slot.textContent = expected;
+        else if (val) slot.textContent = val;
+        else slot.textContent = '空 ' + (bIdx + 1);
+        slot.addEventListener('click', function (e) {
+          e.stopPropagation();
+          st.activeBlank = bIdx;
+          renderProgCodeStage(q);
+          var inp = $('blank-editor-input');
+          if (inp) inp.focus();
+        });
+        codeEl.appendChild(slot);
+      })(seg.blankIdx, seg.value);
+    }
+  }
+  pre.appendChild(codeEl);
+  wrap.appendChild(head);
+  wrap.appendChild(pre);
+  stage.appendChild(wrap);
+
+  var noteBar = document.createElement('p');
+  noteBar.className = 'muted';
+  noteBar.style.fontSize = '12.5px';
+  noteBar.style.margin = '6px 0 8px';
+  noteBar.textContent = '备注：此处为自定义核心语句填空练习，非考试指定填空要求；完整参考代码来自原 Excel 题库，可随时切至「完整代码」查看。';
+  stage.appendChild(noteBar);
+
+  /* 内联填写条 */
+  if (sol.blanks.length > 0) {
+    var curIdx = st.activeBlank;
+    if (curIdx < 0 || curIdx >= sol.blanks.length) curIdx = 0;
+    var editor = document.createElement('div');
+    editor.className = 'blank-editor';
+
+    var lbl = document.createElement('span');
+    lbl.className = 'blank-editor-label';
+    lbl.textContent = '空 ' + (curIdx + 1) + ':';
+
+    var inp = document.createElement('input');
+    inp.type = 'text';
+    inp.id = 'blank-editor-input';
+    inp.className = 'blank-input';
+    inp.placeholder = '输入空 ' + (curIdx + 1) + ' 的 Python 代码...';
+    inp.value = st.vals[curIdx] || '';
+    inp.setAttribute('autocomplete', 'off');
+    inp.setAttribute('autocapitalize', 'off');
+    inp.setAttribute('spellcheck', 'false');
+    inp.addEventListener('input', function () {
+      st.vals[curIdx] = inp.value;
+      st.status[curIdx] = '';
+    });
+
+    function checkOne() {
+      var userVal = st.vals[curIdx] || '';
+      var expected = sol.blanks[curIdx];
+      var ok = normalizePyExpr(userVal) === normalizePyExpr(expected);
+      st.status[curIdx] = ok ? 'ok' : 'err';
+      if (ok && curIdx + 1 < sol.blanks.length) {
+        st.activeBlank = curIdx + 1;
+        showToast('空 ' + (curIdx + 1) + ' 正确！');
+      } else if (!ok) {
+        showToast('空 ' + (curIdx + 1) + ' 还不一致，可再核对');
+      } else {
+        showToast('全部核心空已答对！');
+      }
+      renderProgCodeStage(q);
+    }
+
+    inp.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        checkOne();
+      }
+    });
+
+    var checkBtn = makeButton('核对', 'btn primary sm', '', '');
+    checkBtn.addEventListener('click', checkOne);
+
+    var peekBtn = makeButton('偷看此空', 'btn soft sm', '', '');
+    peekBtn.addEventListener('click', function () {
+      st.vals[curIdx] = sol.blanks[curIdx];
+      st.status[curIdx] = 'revealed';
+      renderProgCodeStage(q);
+    });
+
+    editor.appendChild(lbl);
+    editor.appendChild(inp);
+    editor.appendChild(checkBtn);
+    editor.appendChild(peekBtn);
+    stage.appendChild(editor);
+
+    var bActs = document.createElement('div');
+    bActs.className = 'blank-actions';
+    var checkAllBtn = makeButton('核对全部', 'btn sm', '', '');
+    checkAllBtn.addEventListener('click', function () {
+      var okCount = 0;
+      for (var k = 0; k < sol.blanks.length; k++) {
+        var ok = normalizePyExpr(st.vals[k] || '') === normalizePyExpr(sol.blanks[k]);
+        st.status[k] = ok ? 'ok' : 'err';
+        if (ok) okCount++;
+      }
+      showToast('核对完成：' + okCount + ' / ' + sol.blanks.length + ' 正确');
+      renderProgCodeStage(q);
+    });
+    var revealAllBtn = makeButton('显示全部答案', 'btn soft sm', '', '');
+    revealAllBtn.addEventListener('click', function () {
+      for (var k = 0; k < sol.blanks.length; k++) {
+        st.vals[k] = sol.blanks[k];
+        st.status[k] = 'revealed';
+      }
+      renderProgCodeStage(q);
+    });
+    var sendRunBtn = makeButton('▶ 送入编辑器运行', 'btn primary sm', '', '');
+    sendRunBtn.addEventListener('click', function () {
+      var segList = splitCodeByBlanks(sol.code, sol.blanks);
+      var assembled = '';
+      for (var si2 = 0; si2 < segList.length; si2++) {
+        if (segList[si2].type === 'text') assembled += segList[si2].value;
+        else assembled += (st.vals[segList[si2].blankIdx] || ('__空' + (segList[si2].blankIdx + 1) + '__'));
+      }
+      state.progDrafts[q.id] = assembled;
+      save();
+      progPracticeMode = 'run';
+      renderProgCodeStage(q);
+      showToast('已送入编辑器，可直接运行测试');
+    });
+    var resetBtn = makeButton('重置填空', 'btn sm', '', '');
+    resetBtn.addEventListener('click', function () {
+      for (var k = 0; k < sol.blanks.length; k++) {
+        st.vals[k] = '';
+        st.status[k] = '';
+      }
+      st.activeBlank = 0;
+      renderProgCodeStage(q);
+    });
+    bActs.appendChild(checkAllBtn);
+    bActs.appendChild(revealAllBtn);
+    bActs.appendChild(sendRunBtn);
+    bActs.appendChild(resetBtn);
+    stage.appendChild(bActs);
+  }
+}
+
+function renderProgStudy() {
+  var p = state.progActive;
+  var q = allProgById[p.ids[p.index]];
+  var isMockPaper = Boolean(p.isMock || q.isMock);
+  var topic = q.isMock ? null : progTopicById[q.topic];
+
+  if (q.isMock && !hasOwn(state.progDrafts, q.id) && q.starterCode) {
+    state.progDrafts[q.id] = q.starterCode;
+    save();
+  }
+
+  $('result').hidden = true;
+  $('mcq-study-body').hidden = true;
+  $('prog-study-body').hidden = false;
+  $('flag').hidden = true;
+  $('toggle-wrong-btn').hidden = true;
+  $('bookmark').hidden = true;
+  $('prog-master-btn').hidden = isMockPaper;
+  $('prog-review-btn').hidden = isMockPaper;
+  $('prog-star-btn').hidden = isMockPaper;
+  $('nav-filters').hidden = true;
+  $('shortcuts-hint').hidden = true;
+  $('nav-drawer-title').textContent = isMockPaper ? '模拟卷题号卡' : '编程题号卡';
+
+  $('study-title').textContent = p.title || (topic ? topic.name : '模拟卷');
+  $('position-text').textContent = '第 ' + (p.index + 1) + ' / ' + p.ids.length + ' 题';
+  $('top-progress-fill').style.width = Math.round((p.index + 1) * 100 / p.ids.length) + '%';
+
+  if (isMockPaper) {
+    $('source').textContent = q.section + ' · ' + q.score + ' 分 · ' + q.source;
+  } else {
+    $('source').textContent = topic.name + ' · ' + q.source;
+    var mastered = contains(state.progMastered, q.id);
+    $('prog-master-btn').setAttribute('aria-pressed', String(mastered));
+    $('prog-master-btn').textContent = mastered ? '✓ 已掌握' : '✓ 标记掌握';
+
+    var inRev = contains(state.progReview, q.id);
+    $('prog-review-btn').setAttribute('aria-pressed', String(inRev));
+    $('prog-review-btn').textContent = inRev ? '⚑ 待复习中' : '⚑ 待复习';
+
+    var starred = contains(state.progStars, q.id);
+    $('prog-star-btn').setAttribute('aria-pressed', String(starred));
+    $('prog-star-btn').textContent = starred ? '★ 已收藏' : '☆ 收藏';
+  }
+
+  $('prog-title').textContent = q.title;
+  $('prog-prompt').textContent = q.prompt;
+
+  var tagNodes = [];
+  for (var ti3 = 0; ti3 < q.tags.length; ti3++) {
+    var sp = document.createElement('span');
+    sp.className = 'prog-tag';
+    sp.textContent = q.tags[ti3];
+    tagNodes.push(sp);
+  }
+  setChildren($('prog-tags'), tagNodes);
+
+  renderProgCodeStage(q);
+
+  var atStart = p.index === 0;
+  var atEnd = p.index === p.ids.length - 1;
+  $('previous').disabled = atStart;
+  $('next').disabled = atEnd;
+  $('next').textContent = atEnd ? '最后一题' : '下一题 ›';
+  $('m-prev').disabled = atStart;
+  $('m-next').disabled = atEnd;
+  $('m-next').textContent = atEnd ? '最后一题' : '下一题 ›';
+  $('m-sheet').textContent = '题号 ' + (p.index + 1) + '/' + p.ids.length;
+
+  updateProgHeaderAndNav();
+  updateTimerDisplay();
+  $('nav-legend').textContent = isMockPaper ? '绿底已通过得分 · 白底未通过' : '绿底已掌握 · 红底待复习 · 白底未标记';
+}
+
+/* ========= 频道 3：考点速查 ========= */
+function renderTemplates() {
+  var wrap = $('ref-templates');
+  var cards = [];
+  for (var i = 0; i < progData.templates.length; i++) {
+    var tpl = progData.templates[i];
+    var card = document.createElement('article');
+    card.className = 'tpl-card';
+
+    var head = document.createElement('div');
+    head.className = 'tpl-head';
+    var h3 = document.createElement('h3');
+    h3.textContent = tpl.title;
+    var badge = document.createElement('span');
+    badge.className = 'tag-pill';
+    badge.textContent = tpl.source;
+    head.appendChild(h3);
+    head.appendChild(badge);
+    card.appendChild(head);
+
+    var sum = document.createElement('p');
+    sum.className = 'muted';
+    sum.textContent = tpl.summary;
+    card.appendChild(sum);
+
+    for (var bi2 = 0; bi2 < tpl.blocks.length; bi2++) {
+      var blk = tpl.blocks[bi2];
+      var sub = document.createElement('div');
+      sub.className = 'tpl-sub';
+      sub.textContent = blk.subtitle;
+      card.appendChild(sub);
+      card.appendChild(buildCodeCard(blk.code, 'Python · 高亮为考点关键行', blk.highlights));
+      if (blk.note) {
+        var note = document.createElement('p');
+        note.className = 'tpl-note';
+        note.textContent = blk.note;
+        card.appendChild(note);
+      }
+    }
+
+    if (tpl.table && tpl.table.length) {
+      var tbl = document.createElement('table');
+      tbl.className = 'ref-table';
+      tbl.innerHTML = '<thead><tr><th>写入方法</th><th>说明与示例</th></tr></thead>';
+      var tbody = document.createElement('tbody');
+      for (var ri = 0; ri < tpl.table.length; ri++) {
+        var row = tpl.table[ri];
+        var tr = document.createElement('tr');
+        var td1 = document.createElement('td');
+        var c1 = document.createElement('code');
+        c1.textContent = row.method;
+        td1.appendChild(c1);
+        var td2 = document.createElement('td');
+        var dSpan = document.createElement('div');
+        dSpan.textContent = row.desc;
+        var exPre = document.createElement('div');
+        exPre.style.marginTop = '4px';
+        exPre.style.fontFamily = 'Consolas,monospace';
+        exPre.style.fontSize = '12.5px';
+        exPre.style.whiteSpace = 'pre-wrap';
+        exPre.textContent = row.example;
+        td2.appendChild(dSpan);
+        td2.appendChild(exPre);
+        tr.appendChild(td1);
+        tr.appendChild(td2);
+        tbody.appendChild(tr);
+      }
+      tbl.appendChild(tbody);
+      var tableScroll = document.createElement('div');
+      tableScroll.className = 'ref-table-scroll';
+      tableScroll.appendChild(tbl);
+      card.appendChild(tableScroll);
+    }
+    cards.push(card);
+  }
+  setChildren(wrap, cards);
+}
+
+function renderRefLibs() {
+  var pills = $('ref-cat-filters').querySelectorAll('[data-ref-cat]');
+  for (var pi2 = 0; pi2 < pills.length; pi2++) {
+    var cv = pills[pi2].getAttribute('data-ref-cat');
+    pills[pi2].className = 'filter-pill' + (cv === refCat ? ' is-active' : '');
+  }
+  var kw = $('ref-search').value.trim().toLowerCase();
+  var cards = [];
+  for (var i = 0; i < progData.libraries.length; i++) {
+    var grp = progData.libraries[i];
+    if (refCat !== 'all' && grp.category !== refCat) continue;
+    var filteredItems = [];
+    for (var j = 0; j < grp.items.length; j++) {
+      var it = grp.items[j];
+      if (!kw) {
+        filteredItems.push(it);
+      } else {
+        var hay = (grp.name + ' ' + grp.importHint + ' ' + it.label + ' ' + it.values.join(' ')).toLowerCase();
+        if (hay.indexOf(kw) !== -1) filteredItems.push(it);
+      }
+    }
+    if (!filteredItems.length) continue;
+
+    var card = document.createElement('article');
+    card.className = 'lib-card';
+    var top = document.createElement('div');
+    top.className = 'browse-top';
+    var title = document.createElement('strong');
+    title.textContent = grp.name;
+    var tag = document.createElement('span');
+    tag.className = 'tag-pill';
+    tag.textContent = grp.category;
+    top.appendChild(title);
+    top.appendChild(tag);
+    card.appendChild(top);
+
+    var hint = document.createElement('p');
+    hint.className = 'muted';
+    hint.style.fontSize = '13px';
+    hint.textContent = grp.importHint;
+    card.appendChild(hint);
+
+    for (var k = 0; k < filteredItems.length; k++) {
+      var row = document.createElement('div');
+      row.className = 'lib-row';
+      var rk = document.createElement('div');
+      rk.className = 'lib-k';
+      rk.textContent = filteredItems[k].label;
+      var rv = document.createElement('div');
+      rv.className = 'lib-v';
+      for (var vi = 0; vi < filteredItems[k].values.length; vi++) {
+        var chip = document.createElement('code');
+        chip.className = 'lib-chip';
+        chip.textContent = filteredItems[k].values[vi];
+        rv.appendChild(chip);
+      }
+      row.appendChild(rk);
+      row.appendChild(rv);
+      card.appendChild(row);
+    }
+    cards.push(card);
+  }
+  if (!cards.length) {
+    var empty = document.createElement('p');
+    empty.className = 'muted';
+    empty.textContent = '未匹配到相关函数或库';
+    cards.push(empty);
+  }
+  setChildren($('ref-libs'), cards);
+}
+
+/* ========= 首页总控与事件 ========= */
+function refreshVisibleNav() {
+  if ($('study').hidden) return;
+  if (mobileNavLayout.matches && !$('nav-drawer').classList.contains('is-open')) return;
+  if (studyKind === 'prog' && state.progActive) renderProgNav(state.progActive);
+  else if (studyKind === 'mcq' && state.active) renderNav(state.active);
+}
+
+function openDrawer() {
+  $('sheet-backdrop').hidden = false;
+  $('nav-drawer').classList.add('is-open');
+  $('m-sheet').setAttribute('aria-expanded', 'true');
+  refreshVisibleNav();
+}
+function closeDrawer() {
+  $('sheet-backdrop').hidden = true;
+  $('nav-drawer').classList.remove('is-open');
+  $('m-sheet').setAttribute('aria-expanded', 'false');
+}
+
+function onNavLayoutChange() {
+  if (!mobileNavLayout.matches) closeDrawer();
+  refreshVisibleNav();
+}
+if (mobileNavLayout.addEventListener) mobileNavLayout.addEventListener('change', onNavLayoutChange);
+else mobileNavLayout.addListener(onNavLayoutChange);
+
+function showHomeChannel(ch) {
+  $('view-mcq').hidden = ch !== 'mcq';
+  $('view-prog').hidden = ch !== 'prog';
+  $('view-mock').hidden = ch !== 'mock';
+  $('view-ref').hidden = ch !== 'ref';
+}
+
+function renderProgramChannel(ch) {
+  if (ch === 'prog') renderProgHome();
+  else if (ch === 'mock') renderMockHome();
+  else if (ch === 'ref') {
+    renderTemplates();
+    renderRefLibs();
+  }
+}
+
+function switchChannel(ch) {
+  currentChannel = ch;
+  var btns = document.querySelectorAll('[data-channel]');
+  for (var i = 0; i < btns.length; i++) {
+    btns[i].setAttribute('aria-pressed', String(btns[i].getAttribute('data-channel') === ch));
+  }
+
+  var status = $('prog-load-status');
+  if (ch === 'mcq' || progData) {
+    status.hidden = true;
+    showHomeChannel(ch);
+    renderProgramChannel(ch);
+    return;
+  }
+
+  showHomeChannel('');
+  status.textContent = '正在加载题库…';
+  status.hidden = false;
+  ensureProgData().then(function () {
+    if (currentChannel !== ch) return;
+    status.hidden = true;
+    showHomeChannel(ch);
+    renderProgramChannel(ch);
+  }, function () {
+    if (currentChannel !== ch) return;
+    status.textContent = '题库加载失败。再点一次这个频道可重试。';
+  });
+}
+
+function updateReviewShortcuts() {
+  $('wrong-count').textContent = String(state.wrong.length);
+  $('star-count').textContent = String(state.stars.length);
+  $('wrong-shuffle').disabled = !state.wrong.length;
+  $('wrong-seq').disabled = !state.wrong.length;
+  $('star').disabled = !state.stars.length;
+  $('wrong-list').disabled = !state.wrong.length;
+  $('star-list').disabled = !state.stars.length;
+}
+
+function goHome() {
+  stopExamTimer();
+  if (autoNextTimer) { clearTimeout(autoNextTimer); autoNextTimer = null; }
+  cancelOjPending();
+  flushDraftSave();
+  document.body.className = '';
+  $('home').hidden = false;
+  $('study').hidden = true;
+  $('mobile-bar').hidden = true;
+  $('brand').hidden = false;
+  $('top-study-left').hidden = true;
+  $('timer-badge').hidden = true;
+  $('finish').hidden = true;
+  $('top-progress-track').hidden = true;
+  closeDrawer();
+
+  var solved = state.solved.length;
+  var circ = 2 * Math.PI * 35;
+  $('hero-solved').textContent = String(solved);
+  $('hero-ring').style.strokeDashoffset = String(circ * (1 - solved / bank.length));
+
+  var a = state.active;
+  $('resume-strip').hidden = !a;
+  if (a) {
+    $('resume-title').textContent = a.finished ? (a.mode === 'single' ? '查看上次单题作答' : '查看上次成绩与错题') : '继续上次练习';
+    $('resume-sub').textContent = modeTitle(a) + ' · 已答 ' + Object.keys(a.answers).length + ' / ' + a.ids.length + ' 题';
+    $('resume-btn-text').textContent = a.finished ? '查看 ›' : '继续 ›';
+  }
+
+  updateReviewShortcuts();
+  renderSets();
+  if (mode === 'browse') renderBrowse();
+  if (progData) renderProgramChannel(currentChannel);
+  window.scrollTo(0, 0);
+}
+
+/* 事件绑定 */
+document.querySelector('.channel-bar').addEventListener('click', function (e) {
+  var btn = e.target.closest('[data-channel]');
+  if (btn) switchChannel(btn.getAttribute('data-channel'));
+});
+
+document.querySelector('.seg-tabs').addEventListener('click', function (e) {
+  var tab = e.target.closest('[data-mode]');
+  if (!tab) return;
+  mode = tab.getAttribute('data-mode');
+  var tabs = document.querySelectorAll('[data-mode]');
+  for (var i = 0; i < tabs.length; i++) {
+    tabs[i].setAttribute('aria-pressed', String(tabs[i] === tab));
+  }
+  $('mode-info').textContent = modeConfig[mode].description;
+  var isBrowse = mode === 'browse';
+  $('practice-setup').hidden = isBrowse;
+  $('browse-panel').hidden = !isBrowse;
+  if (isBrowse) {
+    browseLimit = 30;
+    renderBrowse();
+    return;
+  }
+  $('chapter-order-switch').hidden = mode !== 'chapter';
+  $('all-sets').hidden = mode === 'chapter';
+  $('amount-row').hidden = mode !== 'exam';
+  $('cta-row').hidden = mode === 'chapter';
+  renderSets();
+});
+
+$('chapter-order-switch').addEventListener('click', function (e) {
+  var btn = e.target.closest('[data-chapter-order]');
+  if (!btn) return;
+  chapterOrder = btn.getAttribute('data-chapter-order');
+  var btns = $('chapter-order-switch').querySelectorAll('[data-chapter-order]');
+  for (var i = 0; i < btns.length; i++) btns[i].className = 'pill-opt' + (btns[i] === btn ? ' is-active' : '');
+});
+
+$('prog-order-switch').addEventListener('click', function (e) {
+  var btn = e.target.closest('[data-prog-order]');
+  if (!btn) return;
+  progOrder = btn.getAttribute('data-prog-order');
+  var btns = $('prog-order-switch').querySelectorAll('[data-prog-order]');
+  for (var i = 0; i < btns.length; i++) btns[i].className = 'pill-opt' + (btns[i] === btn ? ' is-active' : '');
+});
+
+$('all-sets').addEventListener('click', function () {
+  scopes[mode] = scopes[mode].length === chapters.length ? [] : [1, 2, 3, 4, 5, 6, 7, 8];
+  renderSets();
+});
+
+$('amount-presets').addEventListener('click', function (e) {
+  var btn = e.target.closest('[data-preset]');
+  if (!btn || btn.disabled) return;
+  $('amount').value = btn.getAttribute('data-preset');
+  renderMultiControls();
+});
+$('amount').addEventListener('input', renderMultiControls);
+
+$('start').addEventListener('click', function () {
+  var qs = availableMultiQuestions();
+  var ids = [];
+  for (var i = 0; i < qs.length; i++) ids.push(qs[i].id);
+  if (!ids.length) return;
+  if (mode === 'random') startSession('random', shuffle(ids));
+  else if (mode === 'exam') {
+    var count = parseInt($('amount').value, 10) || 50;
+    startSession('exam', shuffle(ids).slice(0, count));
+  }
+});
+
+$('theme-toggle').addEventListener('click', function () {
+  state.prefs.theme = state.prefs.theme === 'dark' ? 'light' : 'dark';
+  applyTheme();
+  save();
+});
+$('settings-open').addEventListener('click', openSettingsModal);
+$('brand').addEventListener('click', goHome);
+$('back').addEventListener('click', goHome);
+$('resume-strip').addEventListener('click', openSession);
+$('prog-resume-strip').addEventListener('click', openProgSession);
+
+$('wrong-shuffle').addEventListener('click', function () { startSession('wrong', shuffle(state.wrong)); });
+$('wrong-seq').addEventListener('click', function () { startSession('wrong', state.wrong.slice()); });
+$('star').addEventListener('click', function () { startSession('star', shuffle(state.stars)); });
+
+function openBrowseScope(scope) {
+  browseScope = scope;
+  browseSet = 0;
+  browseLimit = 30;
+  browseShowAns = false;
+  $('browse-search').value = '';
+  $('browse-toggle-ans').setAttribute('aria-pressed', 'false');
+  $('browse-toggle-ans').textContent = '显示答案';
+  document.querySelector('[data-mode="browse"]').click();
+  $('browse-panel').scrollIntoView({ block: 'start' });
+}
+$('wrong-list').addEventListener('click', function () { openBrowseScope('wrong'); });
+$('star-list').addEventListener('click', function () { openBrowseScope('star'); });
+$('browse-clear-scope').addEventListener('click', function () { openBrowseScope('all'); });
+
+$('prog-start-review').addEventListener('click', function () { startProgSession('待复习编程题', state.progReview.slice()); });
+$('prog-start-random').addEventListener('click', function () {
+  var allIds = [];
+  for (var i = 0; i < progData.questions.length; i++) allIds.push(progData.questions[i].id);
+  startProgSession('随机刷全部 40 题', shuffle(allIds));
+});
+$('prog-start-star').addEventListener('click', function () { startProgSession('收藏编程题', state.progStars.slice()); });
+$('prog-search').addEventListener('input', renderProgHome);
+$('mock-timer-toggle').addEventListener('click', function () {
+  if (mockTimerRunning) pauseMockTimer();
+  else startMockTimer();
+});
+$('mock-timer-reset').addEventListener('click', resetMockTimer);
+$('mock-start-all').addEventListener('click', function () { startMockSession(0); });
+$('timer-badge').addEventListener('click', function () {
+  if (studyKind === 'prog' && state.progActive && state.progActive.isMock) {
+    if (mockTimerRunning) pauseMockTimer();
+    else startMockTimer();
+  }
+});
+
+function goPrev() {
+  var cur = studyKind === 'prog' ? state.progActive : state.active;
+  if (cur) jump(cur.index - 1);
+}
+function goNext(clickEvent) {
+  if (studyKind === 'prog') {
+    var p = state.progActive;
+    if (p && p.index + 1 < p.ids.length) jump(p.index + 1);
+    return;
+  }
+  var a = state.active;
+  if (!a) return;
+  if (a.mode === 'single' && a.finished) {
+    if (clickEvent) activateMcqSession(state.activeKey, makeMcqSession('single', a.ids.slice()));
+  } else if (a.index + 1 < a.ids.length) jump(a.index + 1);
+  else finish();
+}
+$('previous').addEventListener('click', goPrev);
+$('next').addEventListener('click', goNext);
+$('m-prev').addEventListener('click', goPrev);
+$('m-next').addEventListener('click', goNext);
+$('m-sheet').addEventListener('click', openDrawer);
+$('sheet-close').addEventListener('click', closeDrawer);
+$('sheet-backdrop').addEventListener('click', closeDrawer);
+$('finish').addEventListener('click', finish);
+
+$('review-wrong').addEventListener('click', function () { review('wrong'); });
+$('review-blank').addEventListener('click', function () { review('blank'); });
+$('retry-session-wrong').addEventListener('click', function () {
+  var a = state.active;
+  if (!a) return;
+  var wrongs = [];
+  for (var i = 0; i < a.ids.length; i++) {
+    if (reviewMatch(byId[a.ids[i]], a, 'wrong')) wrongs.push(a.ids[i]);
+  }
+  if (wrongs.length) startSession('wrong', shuffle(wrongs));
+});
+
+$('bookmark').addEventListener('click', function () {
+  var a = state.active;
+  if (!a) return;
+  var id = a.ids[a.index];
+  var starred = !contains(state.stars, id);
+  state.stars = setMembership(state.stars, id, starred);
+  save();
+  $('bookmark').setAttribute('aria-pressed', String(starred));
+  $('bookmark').textContent = starred ? '★ 已收藏' : '☆ 收藏';
+});
+
+$('toggle-wrong-btn').addEventListener('click', function () {
+  var a = state.active;
+  if (!a) return;
+  var id = a.ids[a.index];
+  var next = !contains(state.wrong, id);
+  state.wrong = setMembership(state.wrong, id, next);
+  save();
+  $('toggle-wrong-btn').setAttribute('aria-pressed', String(next));
+  $('toggle-wrong-btn').textContent = next ? '✓ 已在错题本' : '+ 错题';
+  showToast(next ? '已加入错题本' : '已从错题本移出');
+});
+
+$('flag').addEventListener('click', function () {
+  var a = state.active;
+  if (!a) return;
+  var id = a.ids[a.index];
+  a.flags = setMembership(a.flags, id, !contains(a.flags, id));
+  save();
+  renderStudy();
+});
+
+$('prog-master-btn').addEventListener('click', function () {
+  var p = state.progActive;
+  if (!p) return;
+  var id = p.ids[p.index];
+  var next = !contains(state.progMastered, id);
+  state.progMastered = setMembership(state.progMastered, id, next);
+  if (next) state.progReview = setMembership(state.progReview, id, false);
+  save();
+  renderProgStudy();
+  showToast(next ? '已标记掌握' : '已取消掌握');
+});
+
+$('prog-review-btn').addEventListener('click', function () {
+  var p = state.progActive;
+  if (!p) return;
+  var id = p.ids[p.index];
+  var next = !contains(state.progReview, id);
+  state.progReview = setMembership(state.progReview, id, next);
+  save();
+  renderProgStudy();
+  showToast(next ? '已加入待复习' : '已移出待复习');
+});
+
+$('copy-ai-btn').addEventListener('click', function () {
+  var promptText = buildAskAiPrompt();
+  if (!promptText) return;
+  copyText($('copy-ai-btn'), promptText, '已复制整题，可直接粘贴去问 AI');
+});
+
+$('prog-star-btn').addEventListener('click', function () {
+  var p = state.progActive;
+  if (!p) return;
+  var id = p.ids[p.index];
+  var next = !contains(state.progStars, id);
+  state.progStars = setMembership(state.progStars, id, next);
+  save();
+  renderProgStudy();
+});
+
+$('prog-mode-switch').addEventListener('click', function (e) {
+  var btn = e.target.closest('[data-pmode]');
+  if (!btn || !state.progActive) return;
+  cancelOjPending();
+  flushDraftSave();
+  progPracticeMode = btn.getAttribute('data-pmode');
+  renderProgCodeStage(allProgById[state.progActive.ids[state.progActive.index]]);
+});
+
+$('options').addEventListener('click', function (e) {
+  if (e.target.closest('[data-copy], [data-run-code]')) return;
+  var row = e.target.closest('[data-pick-orig]');
+  if (!row) return;
+  var sel = window.getSelection ? window.getSelection().toString() : '';
+  if (sel && !e.target.closest('[data-answer]')) return;
+  choose(row.getAttribute('data-pick-orig'));
+});
+
+$('nav-filters').addEventListener('click', function (e) {
+  var chip = e.target.closest('[data-nav-filter]');
+  if (!chip) return;
+  navFilter = chip.getAttribute('data-nav-filter');
+  refreshVisibleNav();
+});
+
+$('nav').addEventListener('click', function (e) {
+  var target = e.target.closest('[data-index]');
+  if (!target) return;
+  closeDrawer();
+  jump(parseInt(target.getAttribute('data-index'), 10));
+});
+
+$('browse-filters').addEventListener('click', function (e) {
+  var pill = e.target.closest('[data-bset]');
+  if (!pill) return;
+  browseSet = parseInt(pill.getAttribute('data-bset'), 10) || 0;
+  browseLimit = 30;
+  renderBrowse();
+});
+$('browse-search').addEventListener('input', function () {
+  browseLimit = 30;
+  renderBrowse();
+});
+$('browse-toggle-ans').addEventListener('click', function () {
+  browseShowAns = !browseShowAns;
+  $('browse-toggle-ans').setAttribute('aria-pressed', String(browseShowAns));
+  $('browse-toggle-ans').textContent = browseShowAns ? '显示答案' : '隐藏答案';
+  renderBrowse();
+});
+$('browse-more').addEventListener('click', function () {
+  browseLimit += 30;
+  renderBrowse();
+});
+
+$('ref-cat-filters').addEventListener('click', function (e) {
+  var pill = e.target.closest('[data-ref-cat]');
+  if (!pill) return;
+  refCat = pill.getAttribute('data-ref-cat');
+  renderRefLibs();
+});
+$('ref-search').addEventListener('input', renderRefLibs);
+
+$('modal-x').addEventListener('click', closeModal);
+$('modal-backdrop').addEventListener('click', function (e) {
+  if (e.target === $('modal-backdrop')) closeModal();
+});
+
+/* 手机端左右滑动切题（代码块、编辑器、画布、折叠区豁免） */
+(function setupSwipe() {
+  var startX = 0;
+  var startY = 0;
+  var tracking = false;
+  var card = $('question-card');
+  card.addEventListener('touchstart', function (e) {
+    if (!e.touches || e.touches.length !== 1) return;
+    if (e.target.closest('pre, .code-wrap, button, textarea, input, canvas, .oj-turtle-stage, .oj-editor-wrap, .oj-editor-body, .oj-code-area, .oj-gutter, details, summary')) {
+      tracking = false;
+      return;
+    }
+    startX = e.touches[0].clientX;
+    startY = e.touches[0].clientY;
+    tracking = true;
+  }, { passive: true });
+  card.addEventListener('touchend', function (e) {
+    if (!tracking || !e.changedTouches || e.changedTouches.length !== 1) return;
+    tracking = false;
+    var dx = e.changedTouches[0].clientX - startX;
+    var dy = e.changedTouches[0].clientY - startY;
+    if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      if (dx < 0) goNext();
+      else goPrev();
+    }
+  }, { passive: true });
+})();
+
+document.addEventListener('keydown', function (e) {
+  if (!$('modal-backdrop').hidden) {
+    if (e.key === 'Escape') closeModal();
+    return;
+  }
+  if ($('study').hidden || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.repeat || e.isComposing) return;
+  if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+
+  if (studyKind === 'mcq') {
+    var upper = e.key.toUpperCase();
+    var idx = LETTERS.indexOf(upper);
+    if (idx === -1 && (e.key === '1' || e.key === '2' || e.key === '3' || e.key === '4')) {
+      idx = parseInt(e.key, 10) - 1;
+    }
+    if (idx !== -1 && state.active) {
+      e.preventDefault();
+      var qid = state.active.ids[state.active.index];
+      var order = getOrderForQuestion(state.active, qid);
+      choose(LETTERS[order[idx]]);
+      return;
+    }
+  }
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    if (e.target && e.target.closest && e.target.closest('pre, .code-wrap')) return;
+    e.preventDefault();
+    if (e.key === 'ArrowLeft') goPrev();
+    else goNext();
+  }
+});
+
+window.addEventListener('pagehide', flushDraftSave);
+
+initBrowseFilters();
+applyTheme();
+document.querySelector('[data-mode="chapter"]').click();
+goHome();
