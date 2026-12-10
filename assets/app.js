@@ -821,7 +821,7 @@ function openSettingsModal() {
       state.progDrafts = {};
       save();
       closeModal();
-      goHome();
+      returnHome();
       showToast('已清空全部刷题记录');
     });
 
@@ -862,7 +862,7 @@ function openSettingsModal() {
         }
         save();
         closeModal();
-        goHome();
+        returnHome();
         showToast('恢复成功');
       } catch (e) {
         showToast('备份码格式有误或已损坏，请检查后重试');
@@ -1599,8 +1599,9 @@ function startSingleQuestion(id) {
   }, saved && saved.finished ? '可以查看上次作答或单独重做这道题。' : '', '重做此题');
 }
 
-function openSession() {
+function openSession(fromHistory) {
   if (!state.active) return;
+  if (fromHistory !== true) recordStudyNavigation('mcq');
   studyKind = 'mcq';
   $('home').hidden = true;
   $('study').hidden = false;
@@ -2249,15 +2250,19 @@ function startProgSession(title, ids) {
   openProgSession();
 }
 
-function openProgSession() {
+function openProgSession(fromHistory) {
   if (!state.progActive) return;
   if (!progData) {
     var session = state.progActive;
+    var revision = practiceNavigationRevision;
     ensureProgData().then(function () {
-      if (state.progActive === session) openProgSession();
+      if (state.progActive === session && revision === practiceNavigationRevision) {
+        openProgSession(fromHistory);
+      }
     }, function () { showToast('题库加载失败，请重试'); });
     return;
   }
+  if (fromHistory !== true) recordStudyNavigation('prog');
   stopExamTimer();
   studyKind = 'prog';
   $('home').hidden = true;
@@ -3770,7 +3775,76 @@ function updateReviewShortcuts() {
   $('star-list').disabled = !state.stars.length;
 }
 
+function getPracticeHistory() {
+  return window.history.state && window.history.state.pythonPractice;
+}
+
+function setPracticeHistory(entry, append) {
+  try {
+    var history = window.history;
+    if (append) history.pushState({ pythonPractice: entry }, '');
+    else history.replaceState({ pythonPractice: entry }, '');
+  } catch (err) {
+    // The page buttons still work if this browser restricts history changes.
+  }
+}
+
+var practiceNavigationRevision = 0;
+var returningHome = false;
+
+function recordStudyNavigation(kind) {
+  practiceNavigationRevision++;
+  var entry = getPracticeHistory();
+  var alreadyStudying = entry && entry.view === 'study';
+  if (!alreadyStudying) {
+    setPracticeHistory({ view: 'home', channel: currentChannel }, false);
+  }
+  var study = { view: 'study', kind: kind, channel: currentChannel };
+  if (kind === 'mcq') study.key = state.activeKey;
+  setPracticeHistory(study, !alreadyStudying);
+}
+
+function returnHome() {
+  var entry = getPracticeHistory();
+  if (entry && entry.view === 'study') {
+    if (returningHome) return;
+    returningHome = true;
+    window.history.back();
+    return;
+  }
+  goHome();
+}
+
+function restorePracticeView() {
+  practiceNavigationRevision++;
+  returningHome = false;
+  if (!$('modal-backdrop').hidden) closeModal();
+  var entry = getPracticeHistory();
+  if (entry && contains(['mcq', 'prog', 'mock', 'ref'], entry.channel) && currentChannel !== entry.channel) {
+    switchChannel(entry.channel);
+  }
+
+  if (entry && entry.view === 'study') {
+    if (entry.kind === 'mcq' && hasOwn(state.sessions, entry.key)) {
+      state.activeKey = entry.key;
+      state.active = state.sessions[entry.key];
+      navFilter = 'all';
+      save();
+      openSession(true);
+      return;
+    }
+    if (entry.kind === 'prog' && state.progActive) {
+      openProgSession(true);
+      return;
+    }
+    setPracticeHistory({ view: 'home', channel: currentChannel }, false);
+  }
+
+  goHome();
+}
+
 function goHome() {
+  practiceNavigationRevision++;
   stopExamTimer();
   if (autoNextTimer) { clearTimeout(autoNextTimer); autoNextTimer = null; }
   cancelOjPending();
@@ -3883,8 +3957,8 @@ $('theme-toggle').addEventListener('click', function () {
   save();
 });
 $('settings-open').addEventListener('click', openSettingsModal);
-$('brand').addEventListener('click', goHome);
-$('back').addEventListener('click', goHome);
+$('brand').addEventListener('click', returnHome);
+$('back').addEventListener('click', returnHome);
 $('resume-strip').addEventListener('click', openSession);
 $('prog-resume-strip').addEventListener('click', openProgSession);
 
@@ -4163,8 +4237,9 @@ document.addEventListener('keydown', function (e) {
 });
 
 window.addEventListener('pagehide', flushDraftSave);
+window.addEventListener('popstate', restorePracticeView);
 
 initBrowseFilters();
 applyTheme();
 document.querySelector('[data-mode="chapter"]').click();
-goHome();
+restorePracticeView();
