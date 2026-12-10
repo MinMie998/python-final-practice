@@ -853,28 +853,7 @@ function unpackExtremeSession(rows, key) {
   return unpackBackupSession(packed, key, true);
 }
 
-// Two stable BMP ranges provide 32768 characters, each carrying 15 bits.
-function denseBackupChar(value) {
-  return String.fromCharCode(value < 0x6c00 ? 0x3400 + value : 0xac00 + value - 0x6c00);
-}
-
-function packDenseBackup(bytes) {
-  var result = [];
-  var buffer = 0;
-  var bits = 0;
-  for (var i = 0; i < bytes.length; i++) {
-    buffer = (buffer << 8) | bytes[i];
-    bits += 8;
-    if (bits >= 15) {
-      bits -= 15;
-      result.push(denseBackupChar((buffer >>> bits) & 0x7fff));
-      buffer &= (1 << bits) - 1;
-    }
-  }
-  if (bits) result.push(denseBackupChar(buffer << (15 - bits)));
-  return result.join('');
-}
-
+// PY6 used two Unicode ranges, with 15 bits per character.
 function unpackDenseBackup(text, remainder) {
   var maxLength = Math.floor(text.length * 15 / 8);
   var length = maxLength - (maxLength % 15 - remainder + 15) % 15;
@@ -903,34 +882,14 @@ function unpackDenseBackup(text, remainder) {
   return bytes;
 }
 
-async function extremeBackup(blob, format, index) {
-  try {
-    // Some browsers implement the streams with only a subset of formats.
-    new DecompressionStream(format);
-    var compressed = await compressBackup(blob, format);
-    var bytes = new Uint8Array(compressed.length + 2);
-    bytes.set(compressed);
-    bytes.set(fletcher16(compressed, compressed.length), compressed.length);
-    var header = BACKUP_ID_CHARS[index * 15 + bytes.length % 15];
-    return 'PY6:' + header + packDenseBackup(bytes);
-  } catch (e) {
-    return null;
-  }
-}
-
-async function compressBackup(blob, format) {
-  var stream = blob.stream().pipeThrough(new CompressionStream(format));
+async function gzipBackupBytes(blob) {
+  var stream = blob.stream().pipeThrough(new CompressionStream('gzip'));
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-async function gzipBackup(packed, prefix) {
-  var blob = new Blob([JSON.stringify(packed)]);
-  if (blob.size > BACKUP_SIZE_LIMIT) return null;
-  return prefix + bytesToB64Url(await compressBackup(blob, 'gzip'));
-}
-
 async function encodeBackupChoices(json) {
-  var compatible = encodeBackup(json);
+  // The L variant reuses the JS compressor for browsers without gzip streams.
+  var compatible = 'PY7L' + encodeBackup(json).slice(4);
   var shortest = compatible;
   if (typeof CompressionStream !== 'function' || typeof DecompressionStream !== 'function') {
     return { shortest: shortest, compatible: compatible };
@@ -938,39 +897,42 @@ async function encodeBackupChoices(json) {
   try {
     var packed = changeBackupShape(JSON.parse(json), packBackupIds, packBackupSession);
     var sessions = Object.assign(Object.create(null), packed.sessions);
-    var omittedIds = false;
     Object.keys(sessions).forEach(function (key) {
       var session = sessions[key];
       if (session.ids !== packedChapterOrder(key, session.mode)) return;
       sessions[key] = Object.assign({}, session);
       delete sessions[key].ids;
-      omittedIds = true;
     });
     var chapterPacked = Object.assign({}, packed, { sessions: sessions });
     var dense = changeBackupShape(chapterPacked, packBackupRuns, packExtremeSession);
     var blob = new Blob([JSON.stringify(packBackupFields(dense, EXTREME_PROGRESS_FIELDS))]);
-    var formats = blob.size <= BACKUP_SIZE_LIMIT ? EXTREME_FORMATS : [];
-    var candidates = await Promise.all([
-      gzipBackup(packed, 'PY4:').catch(function () { return null; }),
-      omittedIds ? gzipBackup(chapterPacked, 'PY5:').catch(function () { return null; }) : null
-    ].concat(formats.map(function (format, index) { return extremeBackup(blob, format, index); })));
-    candidates.slice(0, 2).forEach(function (code) {
-      if (code && code.length < compatible.length) compatible = code;
-    });
-    shortest = compatible;
-    candidates.slice(2).forEach(function (code) {
-      if (code && code.length < shortest.length) shortest = code;
-    });
+    if (blob.size <= BACKUP_SIZE_LIMIT) {
+      new DecompressionStream('gzip');
+      var gzip = 'PY7G' + bytesToB64Url(await gzipBackupBytes(blob));
+      if (gzip.length < shortest.length) shortest = gzip;
+    }
   } catch (e) {
     // An older format remains available for snapshots that cannot be compacted.
   }
   return { shortest: shortest, compatible: compatible };
 }
 
-async function decodeShortBackup(trimmed) {
-  var payload = trimmed.slice(4).replace(/\s+/g, '');
+function cleanBackupCode(text) {
+  // Forwarded text can contain wrapping, invisible separators, or Markdown escapes.
+  return text.replace(/[\s\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069]/g, '')
+    .replace(/\\(?=[_-])/g, '');
+}
+
+async function decodeShortBackup(raw) {
+  var trimmed = cleanBackupCode(raw);
+  var payload = trimmed.slice(4);
   if (payload.length > Math.ceil((BACKUP_SIZE_LIMIT + 65536) * 4 / 3)) throw new Error('Backup too large');
+  if (trimmed.slice(0, 4) === 'PY7L') {
+    if (bytesToB64Url(b64UrlToBytes(payload)) !== payload) throw new Error('Invalid backup encoding');
+    return decodeBackup('PY3:' + payload);
+  }
   var extreme = trimmed.slice(0, 4) === 'PY6:';
+  var compact = extreme || trimmed.slice(0, 4) === 'PY7G';
   var format = 'gzip';
   var bytes;
   if (extreme) {
@@ -1008,7 +970,7 @@ async function decodeShortBackup(trimmed) {
   }
   parts.push(decoder.decode());
   var packed = JSON.parse(parts.join(''));
-  if (extreme) {
+  if (compact) {
     var snapshot = unpackBackupFields(packed, EXTREME_PROGRESS_FIELDS);
     return changeBackupShape(snapshot, function (ids) { return unpackBackupIds(unpackBackupRuns(ids)); }, unpackExtremeSession);
   }
@@ -1152,7 +1114,7 @@ function openSettingsModal() {
 
     var p = document.createElement('p');
     p.className = 'modal-desc';
-    p.textContent = '备份包含各题集进度、错题、收藏和设置。编程草稿保存在当前浏览器。';
+    p.textContent = '备份含题集进度、错题、收藏和设置。可复制到微信等聊天工具。编程草稿保存在当前浏览器。';
     body.appendChild(p);
 
     var ta = document.createElement('textarea');
@@ -1207,15 +1169,16 @@ function openSettingsModal() {
     importBtn.addEventListener('click', async function () {
       if (importBtn.disabled) return;
       var text = ta.value.trim();
-      var shortFormat = /^PY[456]:/.test(text);
-      if (shortFormat && typeof DecompressionStream !== 'function') {
+      var cleanCode = cleanBackupCode(text);
+      var shortFormat = /^(?:PY[456]:|PY7[GL])/.test(cleanCode);
+      if (shortFormat && !cleanCode.startsWith('PY7L') && typeof DecompressionStream !== 'function') {
         showToast('当前浏览器无法解压短备份码，请用新版浏览器导入');
         return;
       }
       importBtn.disabled = true;
       clearBtn.disabled = true;
       try {
-        var parsed = shortFormat ? await decodeShortBackup(text) : decodeBackup(text);
+        var parsed = shortFormat ? await decodeShortBackup(cleanCode) : decodeBackup(text);
         if (!ta.isConnected || $('modal-backdrop').hidden || ta.value.trim() !== text) return;
         flushDraftSave();
         restoreMcqProgress(parsed);
