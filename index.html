@@ -1399,6 +1399,13 @@ html[data-theme="dark"] .hero.is-mock{
   white-space:nowrap;
 }
 .copy-btn:hover{background:rgba(255,255,255,.14)}
+.code-actions{display:flex;gap:6px;flex-wrap:wrap}
+.code-actions button:disabled{opacity:.65;cursor:default}
+.mcq-run-label{display:block;font-size:14px;font-weight:650;margin:12px 0 5px}
+.mcq-run-dialog textarea{min-height:68px}
+.mcq-run-dialog .code-wrap{box-shadow:none}
+.mcq-run-dialog pre{max-height:170px;overflow:auto}
+.mcq-run-dialog .oj-turtle-canvas{height:260px;margin-top:10px}
 pre{
   margin:0;
   padding:12px 14px;
@@ -1688,6 +1695,8 @@ kbd{font:600 11px Consolas,monospace;background:var(--surface-2);border:1px soli
   .lib-k{flex-basis:100%;min-width:0}
   .lib-v{min-width:0}
   .lib-chip{max-width:100%}
+  .code-actions button{min-height:40px}
+  .mcq-run-dialog textarea{font-size:16px}
 }
 @media (max-width:460px){
   .bento{grid-template-columns:1fr}
@@ -2356,7 +2365,10 @@ function shuffle(items) {
 }
 
 /* 弹窗管理 */
+var mcqRunTrigger = null;
+
 function openModal(title, bodyBuilder) {
+  mcqRunTrigger = null;
   $('modal-title').textContent = title;
   var body = $('modal-body');
   setChildren(body, []);
@@ -2365,6 +2377,8 @@ function openModal(title, bodyBuilder) {
 }
 function closeModal() {
   $('modal-backdrop').hidden = true;
+  if (mcqRunTrigger && mcqRunTrigger.isConnected) mcqRunTrigger.focus({ preventScroll: true });
+  mcqRunTrigger = null;
 }
 function askConfirm(title, desc, onConfirm) {
   openModal(title, function (body) {
@@ -3051,7 +3065,7 @@ function appendHighlightedText(parentEl, raw) {
   if (end < raw.length) parentEl.appendChild(document.createTextNode(raw.slice(end)));
 }
 
-function decorateCode(container) {
+function decorateCode(container, runAction) {
   var pres = container.querySelectorAll('pre');
   for (var i = 0; i < pres.length; i++) {
     var pre = pres[i];
@@ -3076,7 +3090,15 @@ function decorateCode(container) {
 
     var copy = makeButton('复制', 'copy-btn', 'copy', '1');
     head.appendChild(left);
-    head.appendChild(copy);
+    if (runAction) {
+      var actions = document.createElement('div');
+      actions.className = 'code-actions';
+      actions.appendChild(makeMcqRunButton(raw, runAction));
+      actions.appendChild(copy);
+      head.appendChild(actions);
+    } else {
+      head.appendChild(copy);
+    }
 
     pre.parentNode.insertBefore(wrap, pre);
     wrap.appendChild(head);
@@ -3093,6 +3115,97 @@ function decorateCode(container) {
       });
     })(copy, raw);
   }
+}
+
+function makeMcqRunButton(code, action) {
+  var button = makeButton(action.lockedLabel || '运行代码', 'copy-btn', 'run-code', '1');
+  button.disabled = Boolean(action.lockedLabel);
+  button.addEventListener('click', function (e) {
+    e.stopPropagation();
+    if (action.lockedLabel || !action.isCurrent()) return;
+    if (autoNextTimer) {
+      clearTimeout(autoNextTimer);
+      autoNextTimer = null;
+    }
+    openMcqRunner(code, button);
+  });
+  return button;
+}
+
+function openMcqRunner(code, trigger) {
+  openModal('运行选择题代码', function (body) {
+    var panel = document.createElement('div');
+    panel.className = 'mcq-run-dialog';
+    panel.appendChild(buildCodeCard(code, 'Python'));
+
+    var label = document.createElement('label');
+    label.className = 'mcq-run-label';
+    label.htmlFor = 'mcq-run-input';
+    label.textContent = '输入（可留空，每次 input() 读取一行）';
+    var input = document.createElement('textarea');
+    input.id = label.htmlFor;
+    input.className = 'modal-textarea';
+    input.spellcheck = false;
+    panel.appendChild(label);
+    panel.appendChild(input);
+
+    var actions = document.createElement('div');
+    actions.className = 'modal-actions';
+    var run = makeButton('运行', 'btn primary', '', '');
+    run.id = 'mcq-run-submit';
+    actions.appendChild(run);
+    panel.appendChild(actions);
+
+    var turtleTarget = null;
+    if (/^\s*(?:import\s+turtle\b|from\s+turtle\s+import\b)/m.test(code)) {
+      turtleTarget = document.createElement('div');
+      turtleTarget.className = 'oj-turtle-canvas';
+      turtleTarget.hidden = true;
+      panel.appendChild(turtleTarget);
+    }
+
+    var result = document.createElement('div');
+    result.className = 'oj-output-panel';
+    result.id = 'mcq-run-result';
+    result.hidden = true;
+    var status = document.createElement('div');
+    status.className = 'oj-output-head';
+    status.setAttribute('role', 'status');
+    var output = document.createElement('pre');
+    output.className = 'oj-stdout';
+    var error = document.createElement('pre');
+    error.className = 'oj-stderr';
+    result.appendChild(status);
+    result.appendChild(output);
+    result.appendChild(error);
+    panel.appendChild(result);
+    body.appendChild(panel);
+
+    run.addEventListener('click', function () {
+      if (run.disabled) return;
+      run.disabled = true;
+      status.textContent = '正在准备并运行 Python…';
+      output.hidden = true;
+      error.hidden = true;
+      result.hidden = false;
+      if (turtleTarget) turtleTarget.hidden = false;
+      var stdin = input.value;
+      setTimeout(function () {
+        if (!panel.isConnected || $('modal-backdrop').hidden) return;
+        runPythonCode(code, stdin, {}, { mcq: true, turtleTarget: turtleTarget }).then(function (res) {
+          if (!panel.isConnected || $('modal-backdrop').hidden) return;
+          run.disabled = false;
+          status.textContent = res.ok ? '运行完成' : '运行失败';
+          output.textContent = res.stdout || '（没有输出）';
+          output.hidden = false;
+          error.textContent = res.error;
+          error.hidden = res.ok;
+        });
+      }, 0);
+    });
+  });
+  mcqRunTrigger = trigger;
+  $('mcq-run-submit').focus({ preventScroll: true });
 }
 
 function buildCodeCard(rawCode, title, highlightLines) {
@@ -3746,8 +3859,15 @@ function renderStudy() {
   $('toggle-wrong-btn').setAttribute('aria-pressed', String(inWrong));
   $('toggle-wrong-btn').textContent = inWrong ? '✓ 已在错题本' : '+ 错题';
 
+  var mayRunCode = isExam ? a.finished : Boolean(pickedOrig);
+  var runAction = {
+    lockedLabel: mayRunCode ? '' : (isExam ? '交卷后可运行' : '答题后可运行'),
+    isCurrent: function () {
+      return studyKind === 'mcq' && !$('study').hidden && state.active === a && a.ids[a.index] === q.id;
+    }
+  };
   $('stem').innerHTML = q.stem;
-  decorateCode($('stem'));
+  decorateCode($('stem'), runAction);
 
   var optNodes = [];
   for (var i = 0; i < 4; i++) {
@@ -3780,7 +3900,7 @@ function renderStudy() {
     }
     row.appendChild(pick);
     row.appendChild(body);
-    decorateCode(body);
+    decorateCode(body, runAction);
     optNodes.push(row);
   }
   setChildren($('options'), optNodes);
@@ -4370,16 +4490,17 @@ function normOjOut(s) {
   return lines.join('\n');
 }
 
-function adjustSkulptErrorLines(msg) {
+function adjustSkulptErrorLines(msg, prefixLines) {
   return String(msg || '').replace(/line\s+(\d+)/gi, function (m, num) {
     var n = parseInt(num, 10);
-    if (!isNaN(n) && n > 1) return 'line ' + (n - 1);
+    if (!isNaN(n) && n > prefixLines) return 'line ' + (n - prefixLines);
     return m;
   });
 }
 
 var ojRunning = false;
 var ojRunSeq = 0;
+var pythonExecuting = false;
 var draftSaveTimer = null;
 
 function scheduleDraftSave() {
@@ -4404,26 +4525,66 @@ function cancelOjPending() {
   setOjButtonsBusy(false);
 }
 
+function pythonRunError(error, loadFailed) {
+  return { ok: false, tle: false, loadFailed: Boolean(loadFailed), stdout: '',
+    error: error, written: {}, elapsedMs: 0 };
+}
+
 function runPythonCode(code, stdinText, vfiles, opts, seq) {
   return loadPythonRuntime().then(function () {
     if (seq !== undefined && seq !== ojRunSeq) return;
-    return executePythonCode(code, stdinText, vfiles, opts);
+    if (pythonExecuting) return pythonRunError('还有一段代码在运行，请稍候再试。');
+    pythonExecuting = true;
+    return Promise.resolve().then(function () {
+      return executePythonCode(code, stdinText, vfiles, opts);
+    }).catch(function (err) {
+      return pythonRunError(String(err));
+    }).finally(function () {
+      pythonExecuting = false;
+    });
   }, function () {
-    return {
-      ok: false,
-      tle: false,
-      loadFailed: true,
-      stdout: '',
-      error: 'Python 运行库加载失败，请检查网络后再试。',
-      written: {},
-      elapsedMs: 0
-    };
+    return pythonRunError('Python 运行库加载失败，请检查网络后再试。', true);
   });
+}
+
+function prepareInteractiveCode(code) {
+  // 保留解释器示例的行号，把裸表达式的值显示出来。
+  var lines = code.replace(/\r\n/g, '\n').split('\n');
+  for (var start = 0; start < lines.length;) {
+    if (!/^>>>/.test(lines[start])) { start++; continue; }
+    var end = start + 1;
+    while (end < lines.length && !/^>>>/.test(lines[end])) end++;
+    lines[start] = lines[start].replace(/^>>> ?/, '');
+    for (var i = start + 1; i < end; i++) lines[i] = lines[i].replace(/^\.\.\. ?/, '');
+    var command = lines.slice(start, end).join('\n');
+    try {
+      var parsed = Sk.parse('<stdin>', command);
+      var ast = Sk.astFromParse(parsed.cst, '<stdin>', parsed.flags);
+      if (end === start + 1 && ast.body.length === 1 && ast.body[0]._astname === 'Expr') {
+        lines[start] = '__cx_echo(' + lines[start] + ')';
+      }
+    } catch (err) {
+      // 让正式执行报告无效命令的错误与行号。
+    }
+    start = end;
+  }
+  return lines.join('\n');
 }
 
 function executePythonCode(code, stdinText, vfiles, opts) {
   var t0 = Date.now();
   var stdout = '';
+  var isMcq = Boolean(opts && opts.mcq);
+  var outputLimit = isMcq ? 16000 : Infinity;
+  var truncated = false;
+  function captureOutput(text) {
+    var room = outputLimit - stdout.length;
+    if (text.length > room) truncated = true;
+    if (room > 0) stdout += text.slice(0, room);
+  }
+  function getOutput() {
+    return stdout + (truncated ? '\n（输出过长，已截断）' : '');
+  }
   var rawStdin = String(stdinText || '');
   var hasStdin = rawStdin.length > 0;
   var lines = rawStdin.replace(/\r\n/g, '\n').split('\n');
@@ -4454,43 +4615,52 @@ function executePythonCode(code, stdinText, vfiles, opts) {
   }
 
   Sk.configure({
-    output: function (text) { stdout += text; },
+    output: captureOutput,
     read: function (x) {
       if (typeof Sk.builtinFiles === 'undefined' || typeof Sk.builtinFiles.files[x] === 'undefined') {
         throw new Error("File not found: '" + x + "'");
       }
       return Sk.builtinFiles.files[x];
     },
-    inputfun: function () {
+    inputfun: function (promptText) {
+      if (isMcq && promptText) captureOutput(String(promptText));
       if (!hasStdin || lineIdx >= lines.length) {
         throw new Sk.builtin.EOFError('EOF when reading a line');
       }
       return lines[lineIdx++];
     },
-    inputfunTakesPrompt: false,
+    inputfunTakesPrompt: isMcq,
     __future__: Sk.python3,
-    execLimit: isTurtle ? (opts && opts.animate ? null : 10000) : 6000
+    execLimit: isMcq ? 2500 : isTurtle ? (opts && opts.animate ? null : 10000) : 6000
   });
 
-  var wrapped = 'from _oj_shims import oj_open as open, oj_eval as eval\n' + String(code || '');
+  var source = String(code || '');
+  var prefix = 'from _oj_shims import oj_open as open, oj_eval as eval\n';
+  var prefixLines = 1;
+  if (isMcq && /^>>>/.test(source)) {
+    source = prepareInteractiveCode(source);
+    prefix += 'def __cx_echo(value):\n    if value is not None: print(repr(value))\n';
+    prefixLines += 2;
+  }
+  var wrapped = prefix + source;
   return Sk.misceval.asyncToPromise(function () {
     return Sk.importMainWithBody('<stdin>', false, wrapped, true);
   }).then(function () {
     return {
       ok: true,
       tle: false,
-      stdout: stdout,
+      stdout: getOutput(),
       error: '',
       written: cloneObj(Sk._ojWritten),
       elapsedMs: Date.now() - t0
     };
   }, function (err) {
-    var errStr = adjustSkulptErrorLines(err);
+    var errStr = adjustSkulptErrorLines(err, prefixLines);
     var isTle = errStr.indexOf('TimeLimitError') !== -1 || errStr.indexOf('exceeded run time limit') !== -1;
     return {
       ok: false,
       tle: isTle,
-      stdout: stdout,
+      stdout: getOutput(),
       error: isTle ? 'TLE · 运行超时（可能存在死循环或绘制耗时过长）' : errStr,
       written: cloneObj(Sk._ojWritten),
       elapsedMs: Date.now() - t0
@@ -5916,7 +6086,7 @@ $('prog-mode-switch').addEventListener('click', function (e) {
 });
 
 $('options').addEventListener('click', function (e) {
-  if (e.target.closest('[data-copy]')) return;
+  if (e.target.closest('[data-copy], [data-run-code]')) return;
   var row = e.target.closest('[data-pick-orig]');
   if (!row) return;
   var sel = window.getSelection ? window.getSelection().toString() : '';
@@ -6002,8 +6172,8 @@ $('modal-backdrop').addEventListener('click', function (e) {
 })();
 
 document.addEventListener('keydown', function (e) {
-  if (!$('modal-backdrop').hidden && e.key === 'Escape') {
-    closeModal();
+  if (!$('modal-backdrop').hidden) {
+    if (e.key === 'Escape') closeModal();
     return;
   }
   if ($('study').hidden || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.repeat || e.isComposing) return;
