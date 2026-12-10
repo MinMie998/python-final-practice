@@ -706,9 +706,20 @@ function packBackupSession(session) {
   return packed;
 }
 
-function unpackBackupSession(packed) {
+// PY5 stores complete, naturally ordered chapters by their session key.
+function packedChapterOrder(key, mode) {
+  if (mode !== 'chapter' || !/^chapter:[1-8]$/.test(key)) return null;
+  var set = key.slice(-1);
+  var packed = '';
+  for (var number = 1; number <= 50; number++) packed += set + BACKUP_ID_CHARS[number];
+  return packed;
+}
+
+function unpackBackupSession(packed, key, allowImplicitIds) {
   var session = Object.assign({}, packed);
-  session.ids = unpackBackupIds(packed.ids);
+  var ids = packed.ids;
+  if (allowImplicitIds && !hasOwn(packed, 'ids')) ids = packedChapterOrder(key, packed.mode);
+  session.ids = unpackBackupIds(ids);
   session.flags = unpackBackupIds(packed.flags);
   session.answers = unpackBackupVector(session.ids, packed.answers, function (answer) {
     if (!contains(LETTERS, answer)) throw new Error('Invalid answer');
@@ -732,29 +743,44 @@ function changeBackupShape(snapshot, convertIds, convertSession) {
   });
   result.sessions = Object.create(null);
   Object.keys(snapshot.sessions).forEach(function (key) {
-    result.sessions[key] = convertSession(snapshot.sessions[key]);
+    result.sessions[key] = convertSession(snapshot.sessions[key], key);
   });
   return result;
 }
 
+async function gzipBackup(packed, prefix) {
+  var blob = new Blob([JSON.stringify(packed)]);
+  if (blob.size > BACKUP_SIZE_LIMIT) return null;
+  var stream = blob.stream().pipeThrough(new CompressionStream('gzip'));
+  var bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+  return prefix + bytesToB64Url(bytes);
+}
+
 async function encodeShortBackup(json) {
-  var compatible = null;
-  if (typeof CompressionStream === 'function' && typeof DecompressionStream === 'function') {
-    try {
-      var packed = changeBackupShape(JSON.parse(json), packBackupIds, packBackupSession);
-      var blob = new Blob([JSON.stringify(packed)]);
-      if (blob.size <= BACKUP_SIZE_LIMIT) {
-        var stream = blob.stream().pipeThrough(new CompressionStream('gzip'));
-        var bytes = new Uint8Array(await new Response(stream).arrayBuffer());
-        var shortCode = 'PY4:' + bytesToB64Url(bytes);
-        compatible = encodeBackup(json);
-        if (shortCode.length < compatible.length) return shortCode;
-      }
-    } catch (e) {
-      // Export the previous format if this browser or snapshot cannot use the short format.
-    }
+  var shortest = encodeBackup(json);
+  if (typeof CompressionStream !== 'function' || typeof DecompressionStream !== 'function') return shortest;
+  try {
+    var packed = changeBackupShape(JSON.parse(json), packBackupIds, packBackupSession);
+    var sessions = Object.assign(Object.create(null), packed.sessions);
+    var omittedIds = false;
+    Object.keys(sessions).forEach(function (key) {
+      var session = sessions[key];
+      if (session.ids !== packedChapterOrder(key, session.mode)) return;
+      sessions[key] = Object.assign({}, session);
+      delete sessions[key].ids;
+      omittedIds = true;
+    });
+    var candidates = await Promise.all([
+      gzipBackup(packed, 'PY4:'),
+      omittedIds ? gzipBackup(Object.assign({}, packed, { sessions: sessions }), 'PY5:') : null
+    ]);
+    candidates.forEach(function (code) {
+      if (code && code.length < shortest.length) shortest = code;
+    });
+  } catch (e) {
+    // The previous format remains available if the snapshot cannot use gzip.
   }
-  return compatible || encodeBackup(json);
+  return shortest;
 }
 
 async function decodeShortBackup(trimmed) {
@@ -778,7 +804,10 @@ async function decodeShortBackup(trimmed) {
   }
   parts.push(decoder.decode());
   var packed = JSON.parse(parts.join(''));
-  return changeBackupShape(packed, unpackBackupIds, unpackBackupSession);
+  var allowImplicitIds = trimmed.slice(0, 4) === 'PY5:';
+  return changeBackupShape(packed, unpackBackupIds, function (session, key) {
+    return unpackBackupSession(session, key, allowImplicitIds);
+  });
 }
 
 function decodeBackup(rawStr) {
@@ -963,7 +992,7 @@ function openSettingsModal() {
     importBtn.addEventListener('click', async function () {
       if (importBtn.disabled) return;
       var text = ta.value.trim();
-      var shortFormat = text.slice(0, 4) === 'PY4:';
+      var shortFormat = /^PY[45]:/.test(text);
       if (shortFormat && typeof DecompressionStream !== 'function') {
         showToast('当前浏览器无法解压短备份码，请用新版浏览器导入');
         return;
