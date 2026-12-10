@@ -748,17 +748,193 @@ function changeBackupShape(snapshot, convertIds, convertSession) {
   return result;
 }
 
+var EXTREME_SESSION_FIELDS = ['mode', 'ids', 'index', 'answers', 'flags', 'finished', 'optionOrder', 'startedAt', 'elapsedSec'];
+var EXTREME_FORMATS = ['deflate-raw', 'brotli', 'gzip', 'zstd'];
+var EXTREME_PROGRESS_FIELDS = [
+  'activeKey', 'sessions', 'lastAnswers', 'wrong', 'stars', 'solved', 'progActive',
+  'progMastered', 'progReview', 'progStars', 'mockPassed', 'prefs'
+];
+
+function backupIdNumber(set, order) {
+  return (Number(set) - 1) * 50 + BACKUP_ID_CHARS.indexOf(order) - 1;
+}
+
+function numberedBackupId(number) {
+  return String(Math.floor(number / 50) + 1) + BACKUP_ID_CHARS[number % 50 + 1];
+}
+
+function packBackupRuns(ids) {
+  if (!/^(?:[1-8][1-9A-Za-o])*$/.test(ids)) return ids;
+  var segments = [];
+  for (var i = 0; i < ids.length;) {
+    var next = i + 2;
+    var first = backupIdNumber(ids[i], ids[i + 1]);
+    while (next < ids.length && next - i < 126 &&
+           backupIdNumber(ids[next], ids[next + 1]) === first + (next - i) / 2) next += 2;
+    var count = (next - i) / 2;
+    segments.push(count >= 3 ? '~' + ids.slice(i, i + 2) + BACKUP_ID_CHARS[count] : ids.slice(i, next));
+    i = next;
+  }
+  return segments.join('');
+}
+
+function unpackBackupRuns(packed) {
+  if (typeof packed !== 'string') throw new Error('Invalid question list');
+  var segments = [];
+  for (var i = 0; i < packed.length;) {
+    if (packed[i] !== '~') {
+      if (i + 2 > packed.length || packed[i + 1] === '~') throw new Error('Invalid question list');
+      segments.push(packed.slice(i, i + 2));
+      i += 2;
+      continue;
+    }
+    if (!/^[1-8][1-9A-Za-o]$/.test(packed.slice(i + 1, i + 3))) throw new Error('Invalid question run');
+    var start = backupIdNumber(packed[i + 1], packed[i + 2]);
+    var count = BACKUP_ID_CHARS.indexOf(packed[i + 3] || ' ');
+    if (count < 3 || start < 0 || start + count > 400) throw new Error('Invalid question run');
+    for (var offset = 0; offset < count; offset++) segments.push(numberedBackupId(start + offset));
+    i += 4;
+  }
+  return segments.join('');
+}
+
+function packBackupFields(record, fields) {
+  var mask = 0;
+  var values = [0];
+  var extra = Object.create(null);
+  fields.forEach(function (field, index) {
+    if (hasOwn(record, field)) {
+      mask |= 1 << index;
+      values.push(record[field]);
+    }
+  });
+  Object.keys(record).forEach(function (field) {
+    if (!contains(fields, field)) extra[field] = record[field];
+  });
+  if (Object.keys(extra).length) values.push(extra);
+  values[0] = mask;
+  return values;
+}
+
+function unpackBackupFields(values, fields) {
+  var mask = Array.isArray(values) ? values[0] : null;
+  if (!Number.isInteger(mask) || mask < 0 || mask >= 1 << fields.length) throw new Error('Invalid backup fields');
+  var record = Object.create(null);
+  var index = 1;
+  fields.forEach(function (field, bit) {
+    if ((mask & (1 << bit)) !== 0) {
+      if (index >= values.length) throw new Error('Truncated backup fields');
+      record[field] = values[index++];
+    }
+  });
+  if (index === values.length) return record;
+  var extra = values[index];
+  if (index + 1 !== values.length || !extra || typeof extra !== 'object' || Array.isArray(extra)) {
+    throw new Error('Invalid additional backup fields');
+  }
+  Object.keys(extra).forEach(function (field) {
+    if (contains(fields, field) || field === '__proto__') throw new Error('Invalid additional backup field');
+    record[field] = extra[field];
+  });
+  return record;
+}
+
+function packExtremeSession(session) {
+  var packed = Object.assign({}, session);
+  if (hasOwn(packed, 'ids')) packed.ids = packBackupRuns(packed.ids);
+  packed.flags = packBackupRuns(packed.flags);
+  return packBackupFields(packed, EXTREME_SESSION_FIELDS);
+}
+
+function unpackExtremeSession(rows, key) {
+  var packed = unpackBackupFields(rows, EXTREME_SESSION_FIELDS);
+  if (hasOwn(packed, 'ids')) packed.ids = unpackBackupRuns(packed.ids);
+  packed.flags = unpackBackupRuns(packed.flags);
+  return unpackBackupSession(packed, key, true);
+}
+
+// Two stable BMP ranges provide 32768 characters, each carrying 15 bits.
+function denseBackupChar(value) {
+  return String.fromCharCode(value < 0x6c00 ? 0x3400 + value : 0xac00 + value - 0x6c00);
+}
+
+function packDenseBackup(bytes) {
+  var result = [];
+  var buffer = 0;
+  var bits = 0;
+  for (var i = 0; i < bytes.length; i++) {
+    buffer = (buffer << 8) | bytes[i];
+    bits += 8;
+    if (bits >= 15) {
+      bits -= 15;
+      result.push(denseBackupChar((buffer >>> bits) & 0x7fff));
+      buffer &= (1 << bits) - 1;
+    }
+  }
+  if (bits) result.push(denseBackupChar(buffer << (15 - bits)));
+  return result.join('');
+}
+
+function unpackDenseBackup(text, remainder) {
+  var maxLength = Math.floor(text.length * 15 / 8);
+  var length = maxLength - (maxLength % 15 - remainder + 15) % 15;
+  if (Math.ceil(length * 8 / 15) !== text.length || length < 3 || length > BACKUP_SIZE_LIMIT + 65536) {
+    throw new Error('Invalid dense backup length');
+  }
+  var bytes = new Uint8Array(length);
+  var index = 0;
+  var buffer = 0;
+  var bits = 0;
+  for (var i = 0; i < text.length; i++) {
+    var char = text.charCodeAt(i);
+    var value;
+    if (char >= 0x3400 && char < 0xa000) value = char - 0x3400;
+    else if (char >= 0xac00 && char < 0xc000) value = char - 0xac00 + 0x6c00;
+    else throw new Error('Invalid dense backup character');
+    buffer = (buffer << 15) | value;
+    bits += 15;
+    while (bits >= 8 && index < length) {
+      bits -= 8;
+      bytes[index++] = (buffer >>> bits) & 255;
+    }
+    buffer &= (1 << bits) - 1;
+  }
+  if (buffer) throw new Error('Invalid dense backup padding');
+  return bytes;
+}
+
+async function extremeBackup(blob, format, index) {
+  try {
+    // Some browsers implement the streams with only a subset of formats.
+    new DecompressionStream(format);
+    var compressed = await compressBackup(blob, format);
+    var bytes = new Uint8Array(compressed.length + 2);
+    bytes.set(compressed);
+    bytes.set(fletcher16(compressed, compressed.length), compressed.length);
+    var header = BACKUP_ID_CHARS[index * 15 + bytes.length % 15];
+    return 'PY6:' + header + packDenseBackup(bytes);
+  } catch (e) {
+    return null;
+  }
+}
+
+async function compressBackup(blob, format) {
+  var stream = blob.stream().pipeThrough(new CompressionStream(format));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
 async function gzipBackup(packed, prefix) {
   var blob = new Blob([JSON.stringify(packed)]);
   if (blob.size > BACKUP_SIZE_LIMIT) return null;
-  var stream = blob.stream().pipeThrough(new CompressionStream('gzip'));
-  var bytes = new Uint8Array(await new Response(stream).arrayBuffer());
-  return prefix + bytesToB64Url(bytes);
+  return prefix + bytesToB64Url(await compressBackup(blob, 'gzip'));
 }
 
-async function encodeShortBackup(json) {
-  var shortest = encodeBackup(json);
-  if (typeof CompressionStream !== 'function' || typeof DecompressionStream !== 'function') return shortest;
+async function encodeBackupChoices(json) {
+  var compatible = encodeBackup(json);
+  var shortest = compatible;
+  if (typeof CompressionStream !== 'function' || typeof DecompressionStream !== 'function') {
+    return { shortest: shortest, compatible: compatible };
+  }
   try {
     var packed = changeBackupShape(JSON.parse(json), packBackupIds, packBackupSession);
     var sessions = Object.assign(Object.create(null), packed.sessions);
@@ -770,25 +946,53 @@ async function encodeShortBackup(json) {
       delete sessions[key].ids;
       omittedIds = true;
     });
+    var chapterPacked = Object.assign({}, packed, { sessions: sessions });
+    var dense = changeBackupShape(chapterPacked, packBackupRuns, packExtremeSession);
+    var blob = new Blob([JSON.stringify(packBackupFields(dense, EXTREME_PROGRESS_FIELDS))]);
+    var formats = blob.size <= BACKUP_SIZE_LIMIT ? EXTREME_FORMATS : [];
     var candidates = await Promise.all([
-      gzipBackup(packed, 'PY4:'),
-      omittedIds ? gzipBackup(Object.assign({}, packed, { sessions: sessions }), 'PY5:') : null
-    ]);
-    candidates.forEach(function (code) {
+      gzipBackup(packed, 'PY4:').catch(function () { return null; }),
+      omittedIds ? gzipBackup(chapterPacked, 'PY5:').catch(function () { return null; }) : null
+    ].concat(formats.map(function (format, index) { return extremeBackup(blob, format, index); })));
+    candidates.slice(0, 2).forEach(function (code) {
+      if (code && code.length < compatible.length) compatible = code;
+    });
+    shortest = compatible;
+    candidates.slice(2).forEach(function (code) {
       if (code && code.length < shortest.length) shortest = code;
     });
   } catch (e) {
-    // The previous format remains available if the snapshot cannot use gzip.
+    // An older format remains available for snapshots that cannot be compacted.
   }
-  return shortest;
+  return { shortest: shortest, compatible: compatible };
 }
 
 async function decodeShortBackup(trimmed) {
   var payload = trimmed.slice(4).replace(/\s+/g, '');
   if (payload.length > Math.ceil((BACKUP_SIZE_LIMIT + 65536) * 4 / 3)) throw new Error('Backup too large');
-  var bytes = Uint8Array.from(b64UrlToBytes(payload));
-  if (bytesToB64Url(bytes) !== payload) throw new Error('Invalid backup encoding');
-  var reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+  var extreme = trimmed.slice(0, 4) === 'PY6:';
+  var format = 'gzip';
+  var bytes;
+  if (extreme) {
+    var header = BACKUP_ID_CHARS.indexOf(payload[0] || ' ');
+    format = EXTREME_FORMATS[Math.floor(header / 15)];
+    if (!format) throw new Error('Invalid compression format');
+    bytes = unpackDenseBackup(payload.slice(1), header % 15);
+    var end = bytes.length - 2;
+    var check = fletcher16(bytes, end);
+    if (check[0] !== bytes[end] || check[1] !== bytes[end + 1]) throw new Error('Invalid backup checksum');
+    bytes = bytes.subarray(0, end);
+  } else {
+    bytes = Uint8Array.from(b64UrlToBytes(payload));
+    if (bytesToB64Url(bytes) !== payload) throw new Error('Invalid backup encoding');
+  }
+  var decompressor;
+  try {
+    decompressor = new DecompressionStream(format);
+  } catch (e) {
+    throw new Error('Unsupported backup compression');
+  }
+  var reader = new Blob([bytes]).stream().pipeThrough(decompressor).getReader();
   var decoder = new TextDecoder('utf-8', { fatal: true });
   var parts = [];
   var size = 0;
@@ -804,6 +1008,10 @@ async function decodeShortBackup(trimmed) {
   }
   parts.push(decoder.decode());
   var packed = JSON.parse(parts.join(''));
+  if (extreme) {
+    var snapshot = unpackBackupFields(packed, EXTREME_PROGRESS_FIELDS);
+    return changeBackupShape(snapshot, function (ids) { return unpackBackupIds(unpackBackupRuns(ids)); }, unpackExtremeSession);
+  }
   var allowImplicitIds = trimmed.slice(0, 4) === 'PY5:';
   return changeBackupShape(packed, unpackBackupIds, function (session, key) {
     return unpackBackupSession(session, key, allowImplicitIds);
@@ -988,11 +1196,18 @@ function openSettingsModal() {
       copyText(null, ta.value, '备份码已复制');
     });
 
+    var compatibleCode = '';
+    var compatibleBtn = makeButton('复制通用码', 'btn sm', '', '');
+    compatibleBtn.hidden = true;
+    compatibleBtn.addEventListener('click', function () {
+      copyText(null, compatibleCode, '通用备份码已复制');
+    });
+
     var importBtn = makeButton('导入恢复', 'btn primary sm', '', '');
     importBtn.addEventListener('click', async function () {
       if (importBtn.disabled) return;
       var text = ta.value.trim();
-      var shortFormat = /^PY[45]:/.test(text);
+      var shortFormat = /^PY[456]:/.test(text);
       if (shortFormat && typeof DecompressionStream !== 'function') {
         showToast('当前浏览器无法解压短备份码，请用新版浏览器导入');
         return;
@@ -1033,7 +1248,9 @@ function openSettingsModal() {
         returnHome();
         showToast('恢复成功');
       } catch (e) {
-        showToast('备份码格式有误或已损坏，请检查后重试');
+        showToast(e.message === 'Unsupported backup compression'
+          ? '当前浏览器无法解压这个备份码，请使用通用码或换新版浏览器'
+          : '备份码格式有误或已损坏，请检查后重试');
       } finally {
         importBtn.disabled = false;
         clearBtn.disabled = false;
@@ -1045,6 +1262,7 @@ function openSettingsModal() {
     ta.addEventListener('input', function () {
       backupRevision++;
       copyBtn.disabled = !ta.value;
+      compatibleBtn.hidden = true;
       statP.textContent = '粘贴备份码后，点击「导入恢复」。';
     });
     refreshBackupBox = async function () {
@@ -1054,10 +1272,14 @@ function openSettingsModal() {
       delete snapshot.progDrafts;
       var json = JSON.stringify(snapshot);
       copyBtn.disabled = true;
+      compatibleBtn.hidden = true;
       statP.textContent = '正在生成备份码…';
-      var code = await encodeShortBackup(json);
+      var choices = await encodeBackupChoices(json);
       if (revision !== backupRevision || ta.value !== lastGeneratedCode) return;
+      var code = choices.shortest;
       lastGeneratedCode = ta.value = code;
+      compatibleCode = choices.compatible;
+      compatibleBtn.hidden = compatibleCode === code;
       copyBtn.disabled = false;
       statP.textContent = '当前备份码 ' + code.length + ' 字符（原 JSON ' + json.length + ' 字符），可复制保存或粘贴恢复。';
     };
@@ -1065,6 +1287,7 @@ function openSettingsModal() {
 
     actions.appendChild(clearBtn);
     actions.appendChild(copyBtn);
+    actions.appendChild(compatibleBtn);
     actions.appendChild(importBtn);
     body.appendChild(actions);
   });
