@@ -1618,6 +1618,9 @@ kbd{font:600 11px Consolas,monospace;background:var(--surface-2);border:1px soli
 }
 .footer-tip{margin-top:16px;text-align:center;font-size:12.5px;color:var(--muted);line-height:1.55}
 
+@media (any-pointer:coarse){
+  html{overscroll-behavior-x:none}
+}
 @media (hover:none),(max-width:1023px){
   .shortcuts{display:none}
 }
