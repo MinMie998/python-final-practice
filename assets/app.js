@@ -633,7 +633,7 @@ function lzDecompress(bytes, cur, compLen, expectedLen) {
 }
 
 function encodeBackup(json) {
-  var raw = utf8ToBytes(json === undefined ? JSON.stringify(progressSnapshot()) : json);
+  var raw = utf8ToBytes(json);
   var compressed = lzCompress(raw);
   var stored = compressed.length < raw.length ? compressed : raw;
   var payload = [3, stored === compressed ? 1 : 0];
@@ -944,7 +944,7 @@ function openSettingsModal() {
 
     var p = document.createElement('p');
     p.className = 'modal-desc';
-    p.textContent = '备份包含各题集进度、错题、收藏、编程草稿和设置，支持导入旧备份。';
+    p.textContent = '备份包含各题集进度、错题、收藏和设置。编程草稿保存在当前浏览器。';
     body.appendChild(p);
 
     var ta = document.createElement('textarea');
@@ -1050,7 +1050,9 @@ function openSettingsModal() {
     refreshBackupBox = async function () {
       if (ta.value !== lastGeneratedCode) return;
       var revision = ++backupRevision;
-      var json = JSON.stringify(progressSnapshot());
+      var snapshot = progressSnapshot();
+      delete snapshot.progDrafts;
+      var json = JSON.stringify(snapshot);
       copyBtn.disabled = true;
       statP.textContent = '正在生成备份码…';
       var code = await encodeShortBackup(json);
