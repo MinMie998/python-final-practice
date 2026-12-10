@@ -114,8 +114,8 @@ function ensureProgData() {
   return progDataPromise;
 }
 
-var STORAGE_KEY = window.PracticeCloud?.storageKey || 'python-final-practice-v3';
-var LEGACY_KEYS = window.PracticeCloud?.storageKey ? [] : ['python-final-practice-v2', 'python-final-practice-v1'];
+var STORAGE_KEY = 'python-final-practice-v3';
+var LEGACY_KEYS = ['python-final-practice-v2', 'python-final-practice-v1'];
 var LETTERS = ['A', 'B', 'C', 'D'];
 
 var state = {
@@ -203,8 +203,7 @@ function isValidProgSession(p) {
 
 (function loadState() {
   try {
-    var raw = localStorage.getItem(STORAGE_KEY);
-    for (var i = 0; !raw && i < LEGACY_KEYS.length; i++) raw = localStorage.getItem(LEGACY_KEYS[i]);
+    var raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_KEYS[0]) || localStorage.getItem(LEGACY_KEYS[1]);
     if (!raw) return;
     var data = JSON.parse(raw);
     if (Array.isArray(data.wrong)) state.wrong = data.wrong.filter(function (id) { return hasOwn(byId, id); });
@@ -236,11 +235,7 @@ function isValidProgSession(p) {
 
 function save() {
   try {
-    var snapshot = JSON.stringify(progressSnapshot());
-    if (localStorage.getItem(STORAGE_KEY) !== snapshot) {
-      localStorage.setItem(STORAGE_KEY, snapshot);
-      window.PracticeCloud?.onSave();
-    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(progressSnapshot()));
   } catch (e) {
     $('store-warning').hidden = false;
   }
@@ -1875,10 +1870,8 @@ function choose(origLetter) {
   state.solved = setMembership(state.solved, q.id, true);
 
   if (a.mode !== 'exam') recordMcqAnswer(q.id, origLetter);
-  var completeChapter = a.mode === 'chapter' && Object.keys(a.answers).length === a.ids.length;
-  if (a.mode === 'single' || completeChapter) a.finished = true;
+  if (a.mode === 'single') a.finished = true;
   save();
-  if (completeChapter) window.PracticeCloud?.completed(a);
   renderStudy();
 
   if (a.mode !== 'exam' && origLetter === q.answer && state.prefs.autoNext && a.index + 1 < a.ids.length) {
@@ -1932,7 +1925,6 @@ function finish() {
       }
     }
     save();
-    window.PracticeCloud?.completed(a);
     renderStudy();
     window.scrollTo(0, 0);
   };
@@ -4251,4 +4243,3 @@ initBrowseFilters();
 applyTheme();
 document.querySelector('[data-mode="chapter"]').click();
 restorePracticeView();
-window.PracticeCloud?.init();
