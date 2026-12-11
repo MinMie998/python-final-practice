@@ -1686,15 +1686,18 @@ kbd{font:600 11px Consolas,monospace;background:var(--surface-2);border:1px soli
 
 /* Multiple-choice layout and grading controls */
 @supports(overflow:clip){body.in-study{overflow-x:clip}}
-.mcq-view-tools{
+body.mcq-study #study-heading{
   position:sticky;top:var(--mcq-toolbar-top,60px);z-index:15;
-  display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;
-  margin:0 0 12px;padding:8px 10px;border:1px solid var(--line);
-  border-radius:12px;background:var(--surface);
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  margin:0 0 10px;padding:4px 0;background:var(--bg);
 }
-.mcq-view-tools label{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:14px}
+body.mcq-study .study-status{
+  min-width:0;margin:0;gap:12px;
+}
+.mcq-view-tools{display:flex;align-items:center;gap:6px;min-width:0}
+.mcq-view-tools button,.mcq-view-tools .muted{flex:none;white-space:nowrap}
 .mcq-view-tools select{
-  min-height:38px;padding:5px 26px 5px 8px;color:var(--ink);
+  min-width:0;min-height:38px;padding:5px 26px 5px 8px;color:var(--ink);
   border:1px solid var(--line);border-radius:8px;background:var(--surface-2);font:inherit;
 }
 .mcq-view-tools select:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
@@ -1710,8 +1713,18 @@ kbd{font:600 11px Consolas,monospace;background:var(--surface-2);border:1px soli
 .option[data-pick-orig]{touch-action:manipulation}
 .mcq-confirm{margin-top:12px}
 @media(max-width:640px){
-  .mcq-view-tools{padding:6px 8px;gap:5px 12px}
-  .mcq-view-tools select{font-size:16px;min-height:44px;max-width:calc(100vw - 100px)}
-  .mcq-page-active{padding:0}
-  .mcq-page-question{padding:14px}
+  body.mcq-study main{padding-top:6px;padding-inline:10px}
+  body.mcq-study #study-heading{gap:6px;margin-bottom:6px;padding:2px 0}
+  body.mcq-study #status-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  body.mcq-study #position-text{display:none}
+  #mcq-view-layout,.mcq-view-tools select{min-height:44px}
+  #mcq-view-layout{padding-inline:8px}
+  .mcq-view-tools select{font-size:16px;padding-right:20px}
+  body.mcq-study .question-card{padding:11px}
+  body.mcq-study .mcq-page-active{padding:0}
+  .mcq-page-question{padding:11px}
+  body.mcq-study .q-meta{gap:6px;margin-bottom:8px}
+  body.mcq-study .options{gap:7px;margin-top:11px}
+  body.mcq-study .option{gap:8px;padding:9px 10px}
+  body.mcq-study .mobile-bar{padding:5px 8px calc(5px + var(--safe-b));gap:5px}
 }

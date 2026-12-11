@@ -2031,7 +2031,7 @@ function openSession(fromHistory) {
   $('brand').hidden = true;
   $('top-study-left').hidden = false;
   $('top-progress-track').hidden = false;
-  document.body.className = 'in-study';
+  document.body.className = 'in-study mcq-study';
 
   if (state.active.mode === 'exam' && !state.active.finished) {
     if (!state.active.startedAt) state.active.startedAt = Date.now();
@@ -2222,7 +2222,7 @@ function trackMcqPageScroll() {
     mcqPageFrame = 0;
     var a = state.active;
     if (!state.prefs.mcqPage || studyKind !== 'mcq' || $('study').hidden || !a || mcqPageSession !== a) return;
-    var toolbar = $('mcq-view-tools');
+    var toolbar = $('study-heading');
     var edge = Math.max(toolbar.getBoundingClientRect().bottom, document.querySelector('.topbar').offsetHeight + toolbar.offsetHeight) + 16;
     var current = mcqPageCards[a.index].el.getBoundingClientRect();
     if (current.bottom >= edge && current.top < window.innerHeight - 100) return;
@@ -2327,10 +2327,12 @@ function renderStudy() {
   var answered = Object.keys(a.answers).length;
   var whole = Boolean(state.prefs.mcqPage);
   $('mcq-view-tools').hidden = false;
-  $('mcq-view-layout').value = whole ? 'page' : 'single';
+  var layoutButton = $('mcq-view-layout');
+  layoutButton.textContent = whole ? '单题' : '整页';
+  layoutButton.setAttribute('aria-label', whole ? '切换到单题' : '切换到整页');
   $('mcq-view-grade').value = mcqGradeMode();
   $('mcq-view-grade').disabled = isExam;
-  $('mcq-grade-label').hidden = isExam;
+  $('mcq-view-grade').hidden = isExam;
   $('mcq-exam-grade').hidden = !isExam;
   updateMcqToolbarOffset();
   $('question-card').classList.toggle('mcq-page-active', whole);
@@ -4768,12 +4770,12 @@ $('prog-mode-switch').addEventListener('click', function (e) {
 
 function updateMcqToolbarOffset() {
   $('study').style.setProperty('--mcq-toolbar-top', document.querySelector('.topbar').offsetHeight + 'px');
-  $('study').style.setProperty('--mcq-toolbar-height', $('mcq-view-tools').offsetHeight + 'px');
+  $('study').style.setProperty('--mcq-toolbar-height', $('study-heading').offsetHeight + 'px');
 }
 
-$('mcq-view-layout').addEventListener('change', function (e) {
+$('mcq-view-layout').addEventListener('click', function () {
   if (!state.active || studyKind !== 'mcq') return;
-  state.prefs.mcqPage = e.target.value === 'page';
+  state.prefs.mcqPage = !state.prefs.mcqPage;
   if (autoNextTimer) { clearTimeout(autoNextTimer); autoNextTimer = null; }
   save();
   renderStudy();
