@@ -92,7 +92,7 @@ function ensureProgData() {
     var inline = $('prog-bank');
     var request = inline ? Promise.resolve().then(function () {
       return JSON.parse(inline.textContent);
-    }) : fetch('data/programming.json?v=fill2').then(function (response) {
+    }) : fetch('data/programming.json?v=mock-fill').then(function (response) {
       if (!response.ok) throw new Error('题库加载失败');
       return response.json();
     });
@@ -101,9 +101,13 @@ function ensureProgData() {
       data.topics.forEach(function (topic) { progTopicById[topic.id] = topic; });
       mockExam = data.mockExams && data.mockExams[0] ? data.mockExams[0] : null;
       if (mockExam) {
-        mockExam.questions.forEach(function (q) { mockById[q.id] = allProgById[q.id] = q; });
+        var fillsByMockId = {};
         data.questions.forEach(function (q) {
-          if (q.fill.mockId) mockById[q.fill.mockId].fill = q.fill;
+          if (q.fill.mockId) fillsByMockId[q.fill.mockId] = q.fill;
+        });
+        mockExam.questions.forEach(function (q) {
+          q.fill = fillFromMockTemplate(q.starterCode, (q.fill || fillsByMockId[q.id]).slots);
+          mockById[q.id] = allProgById[q.id] = q;
         });
         MOCK_TOTAL_SEC = (mockExam.durationMin || 80) * 60;
       }
@@ -1874,6 +1878,8 @@ function renderMockHome() {
       (function (qid) {
         var mq = mockById[qid];
         var passed = contains(state.mockPassed, qid);
+        var fillDraft = state.progFillDrafts[qid];
+        var hasFill = fillDraft && fillDraft.values.some(function (value) { return value.trim(); });
         var hasDraft = hasOwn(state.progDrafts, qid) && state.progDrafts[qid] !== mq.starterCode && state.progDrafts[qid].trim().length > 0;
         var card = document.createElement('button');
         card.type = 'button';
@@ -1895,7 +1901,7 @@ function renderMockHome() {
         pill.className = 'mock-score-pill';
         pill.textContent = passed ? ('✓ 已得分 +' + mq.score + '分') : (mq.score + ' 分');
         var stTxt = document.createElement('span');
-        stTxt.textContent = passed ? '已通过' : hasDraft ? '已保存草稿' : '未作答';
+        stTxt.textContent = passed ? '已通过' : hasFill ? '填空已保存' : hasDraft ? '已保存代码草稿' : '未作答';
         sub.appendChild(pill);
         sub.appendChild(stTxt);
 
@@ -2684,6 +2690,33 @@ function openProgSession(fromHistory) {
   window.scrollTo(0, 0);
 }
 
+function fillFromMockTemplate(starterCode, referenceSlots) {
+  var parts = [];
+  var slots = [];
+  var tail = '';
+  starterCode.split('\n').forEach(function (line, index) {
+    if (index) tail += '\n';
+    if (/^\s*#/.test(line)) {
+      // The instruction mentions the marker, but the comment itself is not an answer field.
+      tail += line.replace(/请同学们将代码段写入 \.{6} 处/, '请在标出的空位填写 Python 代码');
+      return;
+    }
+    var fragments = line.split('......');
+    for (var i = 0; i < fragments.length - 1; i++) {
+      var block = fragments.length === 2 && !fragments[0].trim() && !fragments[1].trim();
+      var slot = Object.assign({}, referenceSlots[slots.length]);
+      if (block) slot.indent = fragments[0];
+      else tail += fragments[i];
+      parts.push(tail);
+      slots.push(slot);
+      tail = '';
+    }
+    tail += fragments[fragments.length - 1];
+  });
+  parts.push(tail);
+  return { parts: parts, slots: slots };
+}
+
 function getFillDraft(q) {
   var draft = state.progFillDrafts[q.id];
   var revision = q.fill.revision || 1;
@@ -2732,7 +2765,7 @@ function renderFillEditor(q, stage, rs) {
   head.className = 'code-head';
   var title = document.createElement('strong');
   var mock = q.isMock ? q : mockById[fill.mockId];
-  title.textContent = (mock ? '模拟卷同款 · ' + mock.codeId : '预测填空') + ' · ' + fill.slots.length + ' 空';
+  title.textContent = (q.isMock ? '原卷填空 · ' + q.codeId : mock ? '模拟卷同款 · ' + mock.codeId : '预测填空') + ' · ' + fill.slots.length + ' 空';
   head.appendChild(title);
   var restart = makeButton('重做本题', 'copy-btn', '', '');
   restart.hidden = !draft.submitted && !draft.values.some(function (value) { return value.trim(); });
@@ -2780,6 +2813,11 @@ function renderFillEditor(q, stage, rs) {
         restart.hidden = !draft.values.some(function (value) { return value.trim(); });
         if (ojRunning) cancelOjPending();
         rs.judgeReport = null;
+        if (q.isMock && q.judgeType === 'turtle') {
+          rs.lastRun = null;
+          renderOjOutput(q, rs);
+          setOjButtonsBusy(false);
+        }
         renderOjJudge(q, rs);
         scheduleDraftSave();
       });
@@ -3282,6 +3320,12 @@ function renderOjJudge(q, rs) {
 }
 
 function setOjButtonsBusy(busy) {
+  var checkDrawing = $('oj-mock-turtle-pass');
+  if (checkDrawing) {
+    var qid = displayedProgId;
+    var run = progRunState[qid + (progPracticeMode === 'blanks' ? ':fill' : '')];
+    checkDrawing.disabled = busy || (!contains(state.mockPassed, qid) && !(run && run.lastRun && run.lastRun.ok));
+  }
   var ids = ['oj-run-btn', 'oj-submit-btn', 'oj-clear-canvas-btn'];
   for (var i = 0; i < ids.length; i++) {
     var b = $(ids[i]);
@@ -3306,8 +3350,8 @@ function runSelfTest(q, sol, code, rs) {
   runPythonCode(code, rs.stdin, rs.files, canvasEl ? { turtleTarget: canvasEl, animate: Boolean(rs.turtleAnimate) } : {}, seq).then(function (res) {
     if (seq !== ojRunSeq) return;
     ojRunning = false;
-    setOjButtonsBusy(false);
     rs.lastRun = res;
+    setOjButtonsBusy(false);
     renderOjOutput(q, rs);
   });
 }
@@ -3717,6 +3761,7 @@ function renderProgCodeStage(q) {
       if (cEl) setChildren(cEl, []);
       rs.lastRun = null;
       renderOjOutput(q, rs);
+      setOjButtonsBusy(false);
     });
 
     actBar.appendChild(drawBtn);
@@ -3743,6 +3788,7 @@ function renderProgCodeStage(q) {
         state.mockPassed = setMembership(state.mockPassed, q.id, next);
         save();
         updateProgHeaderAndNav();
+        setOjButtonsBusy(false);
         selfOkBtn.className = 'btn ' + (next ? 'soft' : 'green');
         selfOkBtn.textContent = next ? ('✓ 绘图已自检通过（+' + (q.score || 5) + '分）') : ('✓ 绘图已自检通过（计 ' + (q.score || 5) + ' 分）');
         showToast(next ? ('已计入模拟卷 +' + (q.score || 5) + ' 分') : '已取消该题模拟得分');
@@ -3867,6 +3913,7 @@ function renderProgCodeStage(q) {
 
   renderOjOutput(q, rs);
   renderOjJudge(judgeQuestion, rs);
+  setOjButtonsBusy(ojRunning);
   if (fillEditor) stage.appendChild(fillEditor.explanations);
 }
 
@@ -3875,15 +3922,10 @@ function renderProgStudy() {
   var q = allProgById[p.ids[p.index]];
   if (displayedProgId !== q.id) {
     displayedProgId = q.id;
-    progPracticeMode = q.isMock ? 'run' : 'blanks';
+    progPracticeMode = q.fill ? 'blanks' : 'run';
   }
   var isMockPaper = Boolean(p.isMock || q.isMock);
   var topic = q.isMock ? null : progTopicById[q.topic];
-
-  if (q.isMock && !hasOwn(state.progDrafts, q.id) && q.starterCode) {
-    state.progDrafts[q.id] = q.starterCode;
-    save();
-  }
 
   $('result').hidden = true;
   $('mcq-study-body').hidden = true;

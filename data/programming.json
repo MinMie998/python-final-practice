@@ -3172,11 +3172,6 @@
           "judgeType": "turtle",
           "judgeNote": "绘图中请对照目标效果：先逆时针画边长 200 正方形，再 left(-45) 以半径 100*pow(2,0.5) 画出外接圆，确认无误可点下方按钮自检得分。",
           "fill": {
-            "parts": [
-              "#D14 turtle 正多边形与外接圆\nimport turtle\nturtle.pensize(2)\nfor i in range(4):\n    turtle.fd(200)\n    turtle.left(",
-              ")\n",
-              ""
-            ],
             "slots": [
               {
                 "answer": "90",
