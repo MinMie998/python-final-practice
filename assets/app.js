@@ -163,6 +163,11 @@ function isValidSession(a) {
   if (ids.size !== a.ids.length || !a.ids.every(function (id) { return hasOwn(byId, id); })) return false;
   if (a.mode === 'single' && ids.size !== 1) return false;
   if (a.mode === 'chapter' && !a.ids.every(function (id) { return byId[id].set === byId[a.ids[0]].set; })) return false;
+  if (a.pendingAnswers != null && (a.mode === 'exam' || a.finished ||
+      typeof a.pendingAnswers !== 'object' || Array.isArray(a.pendingAnswers) ||
+      !Object.keys(a.pendingAnswers).every(function (id) {
+        return ids.has(id) && !hasOwn(a.answers, id) && contains(LETTERS, a.pendingAnswers[id]);
+      }))) return false;
   return Object.keys(a.answers).every(function (id) { return ids.has(id) && contains(LETTERS, a.answers[id]); });
 }
 
@@ -245,6 +250,8 @@ function isValidProgSession(p) {
       if (data.prefs.theme === 'dark' || data.prefs.theme === 'light') state.prefs.theme = data.prefs.theme;
       if (typeof data.prefs.shuffleOptions === 'boolean') state.prefs.shuffleOptions = data.prefs.shuffleOptions;
       if (typeof data.prefs.autoNext === 'boolean') state.prefs.autoNext = data.prefs.autoNext;
+      if (typeof data.prefs.mcqPage === 'boolean') state.prefs.mcqPage = data.prefs.mcqPage;
+      if (contains(['instant', 'confirm', 'repeat'], data.prefs.mcqGrade)) state.prefs.mcqGrade = data.prefs.mcqGrade;
       if (typeof data.prefs.autoRemoveWrong === 'boolean') state.prefs.autoRemoveWrong = data.prefs.autoRemoveWrong;
     }
     restoreMcqProgress(data);
@@ -1106,7 +1113,7 @@ function openSettingsModal() {
     ));
     list.appendChild(makeSwitchRow(
       '选择题答对自动跳下一题',
-      '非组卷模式下选对 0.55 秒后自动翻页',
+      '普通练习的单题视图中，答对后自动翻到下一题',
       state.prefs.autoNext,
       function (val) { state.prefs.autoNext = val; save(); if (refreshBackupBox) refreshBackupBox(); }
     ));
@@ -1225,6 +1232,8 @@ function openSettingsModal() {
           if (parsed.prefs.theme === 'dark' || parsed.prefs.theme === 'light') state.prefs.theme = parsed.prefs.theme;
           if (typeof parsed.prefs.shuffleOptions === 'boolean') state.prefs.shuffleOptions = parsed.prefs.shuffleOptions;
           if (typeof parsed.prefs.autoNext === 'boolean') state.prefs.autoNext = parsed.prefs.autoNext;
+          if (typeof parsed.prefs.mcqPage === 'boolean') state.prefs.mcqPage = parsed.prefs.mcqPage;
+          if (contains(['instant', 'confirm', 'repeat'], parsed.prefs.mcqGrade)) state.prefs.mcqGrade = parsed.prefs.mcqGrade;
           if (typeof parsed.prefs.autoRemoveWrong === 'boolean') state.prefs.autoRemoveWrong = parsed.prefs.autoRemoveWrong;
           applyTheme();
         }
@@ -1577,8 +1586,9 @@ function buildAskAiPrompt() {
     if (!q) return '';
     var order = getOrderForQuestion(a, q.id);
     var isExam = a.mode === 'exam';
-    var pickedOrig = a.answers[q.id] || '';
-    var reveal = Boolean(a.finished || (!isExam && pickedOrig));
+    var recorded = a.answers[q.id] || '';
+    var pickedOrig = recorded || (a.pendingAnswers && a.pendingAnswers[q.id]) || '';
+    var reveal = Boolean(a.finished || (!isExam && recorded));
     var optLines = [];
     for (var i = 0; i < 4; i++) {
       var origIdx = order[i];
@@ -1594,6 +1604,9 @@ function buildAskAiPrompt() {
       var dispCorrect = LETTERS[order.indexOf(LETTERS.indexOf(q.answer))];
       var dispPicked = pickedOrig ? LETTERS[order.indexOf(LETTERS.indexOf(pickedOrig))] : '未作答';
       out.push('【做题记录】我的选择：' + dispPicked + '；参考答案：' + dispCorrect);
+    }
+    if (!reveal && pickedOrig && a.pendingAnswers && a.pendingAnswers[q.id]) {
+      out.push('【我的选择（待确认）】' + LETTERS[order.indexOf(LETTERS.indexOf(pickedOrig))]);
     }
     out.push('请给出详细解析，并说明为什么选这个答案、其他选项错在哪里。');
     return out.join('\n\n');
@@ -2026,7 +2039,8 @@ function openSession(fromHistory) {
     examTimerHandle = setInterval(updateTimerDisplay, 1000);
   }
   renderStudy();
-  window.scrollTo(0, 0);
+  if (state.prefs.mcqPage) scrollToMcqPageQuestion(state.active);
+  else window.scrollTo(0, 0);
 }
 
 function reviewMatch(q, a, kind) {
@@ -2035,8 +2049,200 @@ function reviewMatch(q, a, kind) {
   return Boolean(ans && ans !== q.answer);
 }
 
-function showFeedback(a, q, pickedOrig, reveal, order) {
-  var el = $('feedback');
+function mcqGradeMode() {
+  return state.prefs.mcqGrade || 'instant';
+}
+
+function fillMcqQuestion(a, q, view) {
+  var recorded = a.answers[q.id] || '';
+  var pickedOrig = recorded || (a.pendingAnswers && a.pendingAnswers[q.id]) || '';
+  var reveal = Boolean(a.finished || (a.mode !== 'exam' && recorded));
+  var order = getOrderForQuestion(a, q.id);
+  var mayRunCode = a.mode === 'exam' ? a.finished : Boolean(recorded);
+  var runAction = {
+    lockedLabel: mayRunCode ? '' : (a.mode === 'exam' ? '交卷后可运行' : '答题后可运行'),
+    isCurrent: function () {
+      return studyKind === 'mcq' && !$('study').hidden && state.active === a &&
+        (state.prefs.mcqPage || a.ids[a.index] === q.id);
+    }
+  };
+  view.stem.innerHTML = q.stem;
+  decorateCode(view.stem, runAction);
+
+  var optNodes = [];
+  for (var i = 0; i < 4; i++) {
+    var origIdx = order[i];
+    var origLetter = LETTERS[origIdx];
+    var good = reveal && origLetter === q.answer;
+    var bad = reveal && recorded === origLetter && origLetter !== q.answer;
+    var isPicked = pickedOrig === origLetter;
+
+    var row = document.createElement('div');
+    row.className = 'option' + (reveal ? ' locked' : '') +
+      (good ? ' good' : bad ? ' bad' : isPicked ? ' choice' : '');
+    row.setAttribute('data-pick-orig', origLetter);
+
+    var pick = makeButton(LETTERS[i], 'letter', 'answer', origLetter);
+    pick.setAttribute('aria-pressed', String(isPicked));
+    pick.setAttribute('aria-disabled', String(reveal));
+
+    var body = document.createElement('div');
+    body.className = 'option-body';
+    body.innerHTML = q.options[origIdx];
+    if (good || bad) {
+      var st = document.createElement('span');
+      st.className = 'option-state';
+      st.innerHTML = good ? (SVG_CHECK + ' 正确答案') : (SVG_CROSS + ' 你的选择');
+      body.appendChild(st);
+    }
+    row.appendChild(pick);
+    row.appendChild(body);
+    decorateCode(body, runAction);
+    optNodes.push(row);
+  }
+  setChildren(view.options, optNodes);
+  view.confirm.hidden = reveal || (a.mode === 'exam' || mcqGradeMode() !== 'confirm');
+  view.confirm.disabled = !pickedOrig;
+  showFeedback(view.feedback, q, recorded, reveal, order);
+}
+
+var mcqPageSession = null;
+var mcqPageFinished = false;
+var mcqPageGrade = '';
+var mcqPageCards = [];
+var mcqPageCurrent = null;
+var mcqPageFrame = 0;
+
+function mcqSource(q) {
+  return '题集 ' + q.set + ' · ' + chapters[q.set - 1] + ' · 第 ' + q.number + ' 题';
+}
+
+function updateMcqActions(a, q, actions) {
+  var marked = contains(a.flags, q.id);
+  var starred = contains(state.stars, q.id);
+  var inWrong = contains(state.wrong, q.id);
+  actions.flag.hidden = a.mode !== 'exam' || a.finished;
+  actions.flag.setAttribute('aria-pressed', String(marked));
+  actions.flag.textContent = marked ? '⚑ 已标记' : '⚑ 标记';
+  actions.star.setAttribute('aria-pressed', String(starred));
+  actions.star.textContent = starred ? '★ 已收藏' : '☆ 收藏';
+  actions.wrong.setAttribute('aria-pressed', String(inWrong));
+  actions.wrong.textContent = inWrong ? '✓ 已在错题本' : '+ 错题';
+}
+
+function createMcqPageCard(q, index) {
+  var el = document.createElement('section');
+  el.className = 'mcq-page-question';
+  el.dataset.mcqIndex = index;
+  var meta = document.createElement('div');
+  meta.className = 'q-meta';
+  var title = document.createElement('span');
+  title.className = 'tag-pill';
+  title.textContent = (index + 1) + '. ' + mcqSource(q);
+  meta.appendChild(title);
+  var tools = document.createElement('div');
+  tools.className = 'q-meta-btns';
+  var actions = {
+    flag: makeButton('标记', 'chip-btn is-amber', 'mcq-action', 'flag'),
+    wrong: makeButton('错题', 'chip-btn is-rose', 'mcq-action', 'toggle-wrong-btn'),
+    star: makeButton('收藏', 'chip-btn is-amber', 'mcq-action', 'bookmark')
+  };
+  tools.appendChild(makeButton('复制问AI', 'chip-btn is-indigo', 'mcq-action', 'copy-ai-btn'));
+  tools.appendChild(actions.flag);
+  tools.appendChild(actions.wrong);
+  tools.appendChild(actions.star);
+  meta.appendChild(tools);
+  var stem = document.createElement('div');
+  stem.className = 'stem';
+  stem.setAttribute('role', 'heading');
+  stem.setAttribute('aria-level', '2');
+  var options = document.createElement('div');
+  options.className = 'options';
+  options.setAttribute('role', 'group');
+  options.setAttribute('aria-label', '第 ' + (index + 1) + ' 题选项');
+  var confirm = makeButton('确认答案', 'btn primary sm mcq-confirm', 'confirm-mcq', '1');
+  var feedback = document.createElement('div');
+  feedback.className = 'feedback';
+  feedback.setAttribute('role', 'status');
+  el.appendChild(meta);
+  el.appendChild(stem);
+  el.appendChild(options);
+  el.appendChild(confirm);
+  el.appendChild(feedback);
+  return { el: el, stem: stem, options: options, confirm: confirm, feedback: feedback, actions: actions };
+}
+
+function updateMcqPosition(a) {
+  if (state.prefs.mcqPage) {
+    if (mcqPageCurrent) mcqPageCurrent.classList.remove('is-current');
+    mcqPageCurrent = mcqPageCards[a.index].el;
+    mcqPageCurrent.classList.add('is-current');
+  }
+  $('position-text').textContent = '第 ' + (a.index + 1) + ' / ' + a.ids.length + ' 题';
+  $('previous').disabled = $('m-prev').disabled = a.index === 0;
+  $('next').disabled = $('m-next').disabled = Boolean(a.finished && a.index === a.ids.length - 1 && a.mode !== 'single');
+  $('next').textContent = $('m-next').textContent = a.index + 1 < a.ids.length ? '下一题 ›' :
+    (a.mode === 'exam' ? '交卷' : a.mode === 'single' && a.finished ? '重做此题' : '结束本轮');
+  $('m-sheet').textContent = '答题卡 ' + (a.index + 1) + '/' + a.ids.length;
+}
+
+function renderMcqPage(a) {
+  var grade = mcqGradeMode();
+  if (mcqPageSession !== a || mcqPageFinished !== a.finished || mcqPageGrade !== grade) {
+    mcqPageSession = a;
+    mcqPageFinished = a.finished;
+    mcqPageGrade = grade;
+    mcqPageCards = a.ids.map(function (id, index) {
+      var q = byId[id];
+      var view = createMcqPageCard(q, index);
+      fillMcqQuestion(a, q, view);
+      updateMcqActions(a, q, view.actions);
+      return view;
+    });
+    setChildren($('mcq-page-list'), mcqPageCards.map(function (view) { return view.el; }));
+  } else {
+    var q = byId[a.ids[a.index]];
+    var view = mcqPageCards[a.index];
+    var activeElement = document.activeElement;
+    var focusedLetter = view.options.contains(activeElement) && activeElement.getAttribute('data-answer');
+    fillMcqQuestion(a, q, view);
+    updateMcqActions(a, q, view.actions);
+    if (focusedLetter) view.options.querySelector('[data-answer="' + focusedLetter + '"]').focus({ preventScroll: true });
+  }
+  updateMcqPosition(a);
+}
+
+function scrollToMcqPageQuestion(a) {
+  if (state.prefs.mcqPage && mcqPageCards[a.index]) mcqPageCards[a.index].el.scrollIntoView({ block: 'start' });
+}
+
+function trackMcqPageScroll() {
+  if (mcqPageFrame || !state.prefs.mcqPage || studyKind !== 'mcq' || $('study').hidden) return;
+  mcqPageFrame = requestAnimationFrame(function () {
+    mcqPageFrame = 0;
+    var a = state.active;
+    if (!state.prefs.mcqPage || studyKind !== 'mcq' || $('study').hidden || !a || mcqPageSession !== a) return;
+    var toolbar = $('mcq-view-tools');
+    var edge = Math.max(toolbar.getBoundingClientRect().bottom, document.querySelector('.topbar').offsetHeight + toolbar.offsetHeight) + 16;
+    var current = mcqPageCards[a.index].el.getBoundingClientRect();
+    if (current.bottom >= edge && current.top < window.innerHeight - 100) return;
+    var low = 0;
+    var high = mcqPageCards.length - 1;
+    while (low < high) {
+      var mid = Math.floor((low + high) / 2);
+      if (mcqPageCards[mid].el.getBoundingClientRect().bottom < edge) low = mid + 1;
+      else high = mid;
+    }
+    if (low === a.index) return;
+    a.index = low;
+    updateMcqPosition(a);
+    scheduleDraftSave();
+    refreshVisibleNav();
+  });
+}
+
+
+function showFeedback(el, q, pickedOrig, reveal, order) {
   el.hidden = !reveal;
   setChildren(el, []);
   if (!reveal) return;
@@ -2118,11 +2324,18 @@ function renderStudy() {
   var a = state.active;
   var isExam = a.mode === 'exam';
   var q = byId[a.ids[a.index]];
-  var pickedOrig = a.answers[q.id] || '';
-  var reveal = Boolean(a.finished || (!isExam && pickedOrig));
   var answered = Object.keys(a.answers).length;
-  var order = getOrderForQuestion(a, q.id);
-
+  var whole = Boolean(state.prefs.mcqPage);
+  $('mcq-view-tools').hidden = false;
+  $('mcq-view-layout').value = whole ? 'page' : 'single';
+  $('mcq-view-grade').value = mcqGradeMode();
+  $('mcq-view-grade').disabled = isExam;
+  $('mcq-grade-label').hidden = isExam;
+  $('mcq-exam-grade').hidden = !isExam;
+  updateMcqToolbarOffset();
+  $('question-card').classList.toggle('mcq-page-active', whole);
+  $('mcq-single-content').hidden = whole;
+  $('mcq-page-list').hidden = !whole;
   $('mcq-study-body').hidden = false;
   $('prog-study-body').hidden = true;
   $('toggle-wrong-btn').hidden = false;
@@ -2142,83 +2355,25 @@ function renderStudy() {
 
   $('finish').hidden = a.finished;
   $('finish').textContent = isExam ? '交卷' : '结束本轮';
-  $('flag').hidden = !isExam || a.finished;
-  var marked = contains(a.flags, q.id);
-  $('flag').setAttribute('aria-pressed', String(marked));
-  $('flag').textContent = marked ? '⚑ 已标记' : '⚑ 标记';
-
-  $('source').textContent = '题集 ' + q.set + ' · ' + chapters[q.set - 1] + ' · 第 ' + q.number + ' 题';
-  var starred = contains(state.stars, q.id);
-  $('bookmark').setAttribute('aria-pressed', String(starred));
-  $('bookmark').textContent = starred ? '★ 已收藏' : '☆ 收藏';
-
-  var inWrong = contains(state.wrong, q.id);
-  $('toggle-wrong-btn').setAttribute('aria-pressed', String(inWrong));
-  $('toggle-wrong-btn').textContent = inWrong ? '✓ 已在错题本' : '+ 错题';
-
-  var mayRunCode = isExam ? a.finished : Boolean(pickedOrig);
-  var runAction = {
-    lockedLabel: mayRunCode ? '' : (isExam ? '交卷后可运行' : '答题后可运行'),
-    isCurrent: function () {
-      return studyKind === 'mcq' && !$('study').hidden && state.active === a && a.ids[a.index] === q.id;
+  $('source').textContent = mcqSource(q);
+  updateMcqActions(a, q, { flag: $('flag'), star: $('bookmark'), wrong: $('toggle-wrong-btn') });
+  if (whole) {
+    renderMcqPage(a);
+  } else {
+    if (mcqPageSession) {
+      mcqPageSession = null;
+      mcqPageCards = [];
+      mcqPageCurrent = null;
+      setChildren($('mcq-page-list'), []);
     }
-  };
-  $('stem').innerHTML = q.stem;
-  decorateCode($('stem'), runAction);
-
-  var optNodes = [];
-  for (var i = 0; i < 4; i++) {
-    var origIdx = order[i];
-    var origLetter = LETTERS[origIdx];
-    var dispLetter = LETTERS[i];
-
-    var good = reveal && origLetter === q.answer;
-    var bad = reveal && pickedOrig === origLetter && origLetter !== q.answer;
-    var isPicked = pickedOrig === origLetter;
-
-    var row = document.createElement('div');
-    row.className = 'option' + (reveal ? ' locked' : '') +
-      (good ? ' good' : bad ? ' bad' : isPicked ? ' choice' : '');
-    row.setAttribute('data-pick-orig', origLetter);
-
-    var pick = makeButton(dispLetter, 'letter', 'answer', origLetter);
-    pick.id = 'letter-' + origLetter;
-    pick.setAttribute('aria-pressed', String(isPicked));
-    pick.setAttribute('aria-disabled', String(reveal));
-
-    var body = document.createElement('div');
-    body.className = 'option-body';
-    body.innerHTML = q.options[origIdx];
-    if (good || bad) {
-      var st = document.createElement('span');
-      st.className = 'option-state';
-      st.innerHTML = good ? (SVG_CHECK + ' 正确答案') : (SVG_CROSS + ' 你的选择');
-      body.appendChild(st);
-    }
-    row.appendChild(pick);
-    row.appendChild(body);
-    decorateCode(body, runAction);
-    optNodes.push(row);
+    var option = document.activeElement;
+    var focusedLetter = $('options').contains(option) && option.getAttribute('data-answer');
+    fillMcqQuestion(a, q, {
+      stem: $('stem'), options: $('options'), confirm: $('mcq-confirm'), feedback: $('feedback')
+    });
+    if (focusedLetter) $('options').querySelector('[data-answer="' + focusedLetter + '"]').focus({ preventScroll: true });
+    updateMcqPosition(a);
   }
-  setChildren($('options'), optNodes);
-
-  showFeedback(a, q, pickedOrig, reveal, order);
-
-  var atStart = a.index === 0;
-  var atEnd = a.index === a.ids.length - 1;
-  var nextLabel = !atEnd ? '下一题 ›' : (isExam ? '交卷' : '结束本轮');
-  var redoSingle = a.mode === 'single' && a.finished;
-  if (redoSingle) nextLabel = '重做此题';
-  var nextDisabled = Boolean(a.finished && atEnd && !redoSingle);
-
-  $('previous').disabled = atStart;
-  $('next').disabled = nextDisabled;
-  $('next').textContent = nextLabel;
-
-  $('m-prev').disabled = atStart;
-  $('m-next').disabled = nextDisabled;
-  $('m-next').textContent = nextLabel;
-  $('m-sheet').textContent = '答题卡 ' + (a.index + 1) + '/' + a.ids.length;
 
   renderResult(a);
   refreshVisibleNav();
@@ -2242,7 +2397,9 @@ function renderNav(a) {
     if (navFilter === 'blank' && picked) continue;
     if (navFilter === 'wrong' && !isWrong) continue;
     if (navFilter === 'flag' && !marked) continue;
-    var status = !picked ? '' : !visible ? 'answered' : (picked === byId[id].answer ? 'right' : 'incorrect');
+    var pending = a.pendingAnswers && a.pendingAnswers[id];
+    var status = pending || (picked && !visible) ? 'answered' : !picked ? '' :
+      (picked === byId[id].answer ? 'right' : 'incorrect');
     var el = makeButton(String(i + 1), 'nav-item ' + status + (marked ? ' flagged' : ''), 'index', i);
     if (i === a.index) el.setAttribute('aria-current', 'true');
     nodes.push(el);
@@ -2258,7 +2415,7 @@ function renderNav(a) {
   nav.scrollTop = scroll;
   $('nav-legend').textContent = (a.mode === 'exam' && !a.finished)
     ? '蓝底已答 · 白底未答 · 橙点已标记'
-    : '绿底正确 · 红底错误 · 白底未答';
+    : '绿底正确 · 红底错误 · 蓝底待确认 · 白底未选';
 }
 
 function recordMcqAnswer(id, letter) {
@@ -2272,24 +2429,39 @@ function choose(origLetter) {
   if (studyKind !== 'mcq') return;
   var a = state.active;
   if (!a || a.finished || !contains(LETTERS, origLetter)) return;
-  var q = byId[a.ids[a.index]];
-  if (a.mode !== 'exam' && a.answers[q.id]) return;
+  var id = a.ids[a.index];
+  if (a.mode !== 'exam') {
+    if (a.answers[id]) return;
+    var grade = mcqGradeMode();
+    if (grade === 'confirm' || (grade === 'repeat' && !(a.pendingAnswers && a.pendingAnswers[id] === origLetter))) {
+      if (!a.pendingAnswers) a.pendingAnswers = Object.create(null);
+      a.pendingAnswers[id] = origLetter;
+      save();
+      renderStudy();
+      return;
+    }
+  }
+  commitMcqAnswer(a, id, origLetter);
+}
 
-  a.answers[q.id] = origLetter;
-  state.solved = setMembership(state.solved, q.id, true);
-
-  if (a.mode !== 'exam') recordMcqAnswer(q.id, origLetter);
+function commitMcqAnswer(a, id, origLetter) {
+  if (a.pendingAnswers) {
+    delete a.pendingAnswers[id];
+    if (!Object.keys(a.pendingAnswers).length) delete a.pendingAnswers;
+  }
+  a.answers[id] = origLetter;
+  state.solved = setMembership(state.solved, id, true);
+  if (a.mode !== 'exam') recordMcqAnswer(id, origLetter);
   if (a.mode === 'single') a.finished = true;
   save();
   renderStudy();
 
-  if (a.mode !== 'exam' && origLetter === q.answer && state.prefs.autoNext && a.index + 1 < a.ids.length) {
+  if (a.mode !== 'exam' && origLetter === byId[id].answer && state.prefs.autoNext &&
+      !state.prefs.mcqPage && a.index + 1 < a.ids.length) {
     if (autoNextTimer) clearTimeout(autoNextTimer);
     autoNextTimer = setTimeout(function () {
       autoNextTimer = null;
-      if (state.active && !state.active.finished && state.active.index + 1 < state.active.ids.length) {
-        jump(state.active.index + 1);
-      }
+      if (state.active === a && !a.finished && !state.prefs.mcqPage && a.ids[a.index] === id) jump(a.index + 1);
     }, 550);
   }
 }
@@ -2312,7 +2484,8 @@ function jump(index) {
   a.index = index;
   save();
   renderStudy();
-  if ($('question-card').getBoundingClientRect().top < 64) window.scrollTo(0, 0);
+  if (state.prefs.mcqPage) scrollToMcqPageQuestion(a);
+  else if ($('question-card').getBoundingClientRect().top < 64) window.scrollTo(0, 0);
 }
 
 function finish() {
@@ -2327,6 +2500,7 @@ function finish() {
       a.elapsedSec = Math.max(a.elapsedSec || 0, Math.floor((Date.now() - a.startedAt) / 1000));
     }
     a.finished = true;
+    delete a.pendingAnswers;
     if (a.mode === 'exam') {
       for (var i = 0; i < a.ids.length; i++) {
         var id = a.ids[i];
@@ -2340,7 +2514,7 @@ function finish() {
   if (blank > 0) {
     askConfirm(
       a.mode === 'exam' ? '确认交卷？' : '确认结束本轮？',
-      '还有 ' + blank + ' 题未作答，确定要' + (a.mode === 'exam' ? '交卷' : '结束本轮') + '吗？',
+      '还有 ' + blank + (a.pendingAnswers ? ' 题未完成作答，未确认的选择将按未答处理。' : ' 题未作答。') + '确定要' + (a.mode === 'exam' ? '交卷' : '结束本轮') + '吗？',
       doFinish
     );
     return;
@@ -3951,6 +4125,8 @@ function renderProgStudy() {
   var topic = q.isMock ? null : progTopicById[q.topic];
 
   $('result').hidden = true;
+  $('mcq-view-tools').hidden = true;
+  $('question-card').classList.remove('mcq-page-active');
   $('mcq-study-body').hidden = true;
   $('prog-study-body').hidden = false;
   $('flag').hidden = true;
@@ -4517,6 +4693,7 @@ $('bookmark').addEventListener('click', function () {
   save();
   $('bookmark').setAttribute('aria-pressed', String(starred));
   $('bookmark').textContent = starred ? '★ 已收藏' : '☆ 收藏';
+  if (state.prefs.mcqPage) updateMcqActions(a, byId[id], mcqPageCards[a.index].actions);
 });
 
 $('toggle-wrong-btn').addEventListener('click', function () {
@@ -4528,6 +4705,7 @@ $('toggle-wrong-btn').addEventListener('click', function () {
   save();
   $('toggle-wrong-btn').setAttribute('aria-pressed', String(next));
   $('toggle-wrong-btn').textContent = next ? '✓ 已在错题本' : '+ 错题';
+  if (state.prefs.mcqPage) updateMcqActions(a, byId[id], mcqPageCards[a.index].actions);
   showToast(next ? '已加入错题本' : '已从错题本移出');
 });
 
@@ -4588,12 +4766,65 @@ $('prog-mode-switch').addEventListener('click', function (e) {
   renderProgCodeStage(allProgById[state.progActive.ids[state.progActive.index]]);
 });
 
-$('options').addEventListener('click', function (e) {
+function updateMcqToolbarOffset() {
+  $('study').style.setProperty('--mcq-toolbar-top', document.querySelector('.topbar').offsetHeight + 'px');
+  $('study').style.setProperty('--mcq-toolbar-height', $('mcq-view-tools').offsetHeight + 'px');
+}
+
+$('mcq-view-layout').addEventListener('change', function (e) {
+  if (!state.active || studyKind !== 'mcq') return;
+  state.prefs.mcqPage = e.target.value === 'page';
+  if (autoNextTimer) { clearTimeout(autoNextTimer); autoNextTimer = null; }
+  save();
+  renderStudy();
+  if (state.prefs.mcqPage) scrollToMcqPageQuestion(state.active);
+  else window.scrollTo(0, 0);
+});
+
+$('mcq-view-grade').addEventListener('change', function (e) {
+  if (!state.active || studyKind !== 'mcq' || state.active.mode === 'exam') return;
+  state.prefs.mcqGrade = e.target.value;
+  if (autoNextTimer) { clearTimeout(autoNextTimer); autoNextTimer = null; }
+  save();
+  renderStudy();
+});
+
+window.addEventListener('scroll', trackMcqPageScroll, { passive: true });
+window.addEventListener('resize', updateMcqToolbarOffset);
+
+$('mcq-study-body').addEventListener('click', function (e) {
   if (e.target.closest('[data-copy], [data-run-code]')) return;
   var row = e.target.closest('[data-pick-orig]');
-  if (!row) return;
+  var confirm = e.target.closest('[data-confirm-mcq]');
+  var action = e.target.closest('[data-mcq-action]');
+  var a = state.active;
   var sel = window.getSelection ? window.getSelection().toString() : '';
-  if (sel && !e.target.closest('[data-answer]')) return;
+  if (!a || (!row && !confirm && !action) || (row && sel && !e.target.closest('[data-answer]'))) return;
+  var card = e.target.closest('[data-mcq-index]');
+  if (card) {
+    a.index = Number(card.dataset.mcqIndex);
+    updateMcqPosition(a);
+  }
+  if (action) {
+    var id = action.getAttribute('data-mcq-action');
+    if (id === 'copy-ai-btn') copyText(action, buildAskAiPrompt(), '已复制整题，可直接粘贴去问 AI');
+    else $(id).click();
+    save();
+    refreshVisibleNav();
+    return;
+  }
+  if (confirm) {
+    var qid = a.ids[a.index];
+    if (!a.finished && a.mode !== 'exam' && mcqGradeMode() === 'confirm' &&
+        !a.answers[qid] && a.pendingAnswers && a.pendingAnswers[qid]) {
+      commitMcqAnswer(a, qid, a.pendingAnswers[qid]);
+    }
+    return;
+  }
+  if (card && (a.finished || (a.mode !== 'exam' && a.answers[a.ids[a.index]]))) {
+    save();
+    refreshVisibleNav();
+  }
   choose(row.getAttribute('data-pick-orig'));
 });
 
@@ -4654,6 +4885,7 @@ $('modal-backdrop').addEventListener('click', function (e) {
   var card = $('question-card');
   card.addEventListener('touchstart', function (e) {
     if (!e.touches || e.touches.length !== 1) return;
+    if (studyKind === 'mcq' && state.prefs.mcqPage) { tracking = false; return; }
     if (e.target.closest('pre, .code-wrap, button, textarea, input, canvas, .oj-turtle-stage, .oj-editor-wrap, .oj-editor-body, .oj-code-area, .oj-gutter, details, summary')) {
       tracking = false;
       return;
@@ -4690,6 +4922,11 @@ document.addEventListener('keydown', function (e) {
     }
     if (idx !== -1 && state.active) {
       e.preventDefault();
+      var focusedCard = e.target && e.target.closest && e.target.closest('[data-mcq-index]');
+      if (focusedCard) {
+        state.active.index = Number(focusedCard.dataset.mcqIndex);
+        updateMcqPosition(state.active);
+      }
       var qid = state.active.ids[state.active.index];
       var order = getOrderForQuestion(state.active, qid);
       choose(LETTERS[order[idx]]);
