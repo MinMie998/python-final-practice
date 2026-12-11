@@ -679,6 +679,10 @@ var BACKUP_OPTION_ORDERS = [
   '2013', '2031', '2103', '2130', '2301', '2310',
   '3012', '3021', '3102', '3120', '3201', '3210'
 ];
+// PY8 stores recent answers in the fixed order of the eight sets of 50.
+var BACKUP_LATEST_IDS = Array.from({ length: 400 }, function (_, index) {
+  return (Math.floor(index / 50) + 1) + '-' + (index % 50 + 1);
+});
 var BACKUP_SIZE_LIMIT = 16 * 1024 * 1024;
 
 function packBackupIds(ids) {
@@ -702,25 +706,30 @@ function unpackBackupIds(packed) {
 function packBackupVector(ids, values, encodeValue) {
   var idSet = new Set(ids);
   if (Object.keys(values).some(function (id) { return !idSet.has(id); })) throw new Error('Unknown question in backup map');
-  return ids.map(function (id) { return hasOwn(values, id) ? encodeValue(values[id]) : '-'; }).join('');
+  return ids.map(function (id) { return hasOwn(values, id) ? encodeValue(values[id], id) : '-'; }).join('');
 }
 
 function unpackBackupVector(ids, packed, decodeValue) {
   if (typeof packed !== 'string' || packed.length !== ids.length) throw new Error('Invalid backup map length');
   var values = Object.create(null);
   ids.forEach(function (id, i) {
-    if (packed[i] !== '-') values[id] = decodeValue(packed[i]);
+    if (packed[i] !== '-') values[id] = decodeValue(packed[i], id);
   });
   return values;
 }
 
-function packBackupSession(session) {
+function validateBackupAnswer(answer) {
+  if (!contains(LETTERS, answer)) throw new Error('Invalid answer');
+  return answer;
+}
+
+function packBackupSession(session, latest) {
   var packed = Object.assign({}, session);
   packed.ids = packBackupIds(session.ids);
   packed.flags = packBackupIds(session.flags);
-  packed.answers = packBackupVector(session.ids, session.answers, function (answer) {
-    if (!contains(LETTERS, answer)) throw new Error('Invalid answer');
-    return answer;
+  packed.answers = packBackupVector(session.ids, session.answers, function (answer, id) {
+    validateBackupAnswer(answer);
+    return latest && latest[id] === answer ? '=' : answer;
   });
   if (session.optionOrder != null) {
     if (typeof session.optionOrder !== 'object' || Array.isArray(session.optionOrder)) throw new Error('Invalid option map');
@@ -743,15 +752,14 @@ function packedChapterOrder(key, mode) {
   return packed;
 }
 
-function unpackBackupSession(packed, key, allowImplicitIds) {
+function unpackBackupSession(packed, key, allowImplicitIds, latest) {
   var session = Object.assign({}, packed);
   var ids = packed.ids;
   if (allowImplicitIds && !hasOwn(packed, 'ids')) ids = packedChapterOrder(key, packed.mode);
   session.ids = unpackBackupIds(ids);
   session.flags = unpackBackupIds(packed.flags);
-  session.answers = unpackBackupVector(session.ids, packed.answers, function (answer) {
-    if (!contains(LETTERS, answer)) throw new Error('Invalid answer');
-    return answer;
+  session.answers = unpackBackupVector(session.ids, packed.answers, function (answer, id) {
+    return validateBackupAnswer(answer === '=' && latest ? latest[id] : answer);
   });
   if (packed.optionOrder != null) {
     session.optionOrder = unpackBackupVector(session.ids, packed.optionOrder, function (value) {
@@ -874,11 +882,11 @@ function packExtremeSession(session) {
   return packBackupFields(packed, EXTREME_SESSION_FIELDS);
 }
 
-function unpackExtremeSession(rows, key) {
+function unpackExtremeSession(rows, key, latest) {
   var packed = unpackBackupFields(rows, EXTREME_SESSION_FIELDS);
   if (hasOwn(packed, 'ids')) packed.ids = unpackBackupRuns(packed.ids);
   packed.flags = unpackBackupRuns(packed.flags);
-  return unpackBackupSession(packed, key, true);
+  return unpackBackupSession(packed, key, true, latest);
 }
 
 // PY6 used two Unicode ranges, with 15 bits per character.
@@ -923,7 +931,12 @@ async function encodeBackupChoices(json) {
     return { shortest: shortest, compatible: compatible };
   }
   try {
-    var packed = changeBackupShape(JSON.parse(json), packBackupIds, packBackupSession);
+    var snapshot = JSON.parse(json);
+    var latest = snapshot.lastAnswers;
+    var packed = changeBackupShape(snapshot, packBackupIds, function (session) {
+      return packBackupSession(session, latest);
+    });
+    packed.lastAnswers = packBackupVector(BACKUP_LATEST_IDS, latest, validateBackupAnswer);
     var sessions = Object.assign(Object.create(null), packed.sessions);
     Object.keys(sessions).forEach(function (key) {
       var session = sessions[key];
@@ -936,7 +949,7 @@ async function encodeBackupChoices(json) {
     var blob = new Blob([JSON.stringify(packBackupFields(dense, EXTREME_PROGRESS_FIELDS))]);
     if (blob.size <= BACKUP_SIZE_LIMIT) {
       new DecompressionStream('gzip');
-      var gzip = 'PY7G' + bytesToB64Url(await gzipBackupBytes(blob));
+      var gzip = 'PY8G' + bytesToB64Url(await gzipBackupBytes(blob));
       if (gzip.length < shortest.length) shortest = gzip;
     }
   } catch (e) {
@@ -959,8 +972,10 @@ async function decodeShortBackup(raw) {
     if (bytesToB64Url(b64UrlToBytes(payload)) !== payload) throw new Error('Invalid backup encoding');
     return decodeBackup('PY3:' + payload);
   }
-  var extreme = trimmed.slice(0, 4) === 'PY6:';
-  var compact = extreme || trimmed.slice(0, 4) === 'PY7G';
+  var version = trimmed.slice(0, 4);
+  var extreme = version === 'PY6:';
+  var relativeAnswers = version === 'PY8G';
+  var compact = extreme || version === 'PY7G' || relativeAnswers;
   var format = 'gzip';
   var bytes;
   if (extreme) {
@@ -1000,7 +1015,15 @@ async function decodeShortBackup(raw) {
   var packed = JSON.parse(parts.join(''));
   if (compact) {
     var snapshot = unpackBackupFields(packed, EXTREME_PROGRESS_FIELDS);
-    return changeBackupShape(snapshot, function (ids) { return unpackBackupIds(unpackBackupRuns(ids)); }, unpackExtremeSession);
+    if (relativeAnswers) {
+      snapshot.lastAnswers = unpackBackupVector(BACKUP_LATEST_IDS, snapshot.lastAnswers, validateBackupAnswer);
+    }
+    var latest = relativeAnswers ? snapshot.lastAnswers : null;
+    return changeBackupShape(snapshot, function (ids) {
+      return unpackBackupIds(unpackBackupRuns(ids));
+    }, function (session, key) {
+      return unpackExtremeSession(session, key, latest);
+    });
   }
   var allowImplicitIds = trimmed.slice(0, 4) === 'PY5:';
   return changeBackupShape(packed, unpackBackupIds, function (session, key) {
@@ -1199,7 +1222,7 @@ function openSettingsModal() {
       if (importBtn.disabled) return;
       var text = ta.value.trim();
       var cleanCode = cleanBackupCode(text);
-      var shortFormat = /^(?:PY[456]:|PY7[GL])/.test(cleanCode);
+      var shortFormat = /^(?:PY[456]:|PY7[GL]|PY8G)/.test(cleanCode);
       if (shortFormat && !cleanCode.startsWith('PY7L') && typeof DecompressionStream !== 'function') {
         showToast('当前浏览器无法解压短备份码，请用新版浏览器导入');
         return;
