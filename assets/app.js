@@ -92,7 +92,7 @@ function ensureProgData() {
     var inline = $('prog-bank');
     var request = inline ? Promise.resolve().then(function () {
       return JSON.parse(inline.textContent);
-    }) : fetch('data/programming.json?v=fill1').then(function (response) {
+    }) : fetch('data/programming.json?v=fill2').then(function (response) {
       if (!response.ok) throw new Error('题库加载失败');
       return response.json();
     });
@@ -228,7 +228,12 @@ function isValidProgSession(p) {
       backupAllProgIds.forEach(function (id) {
         var draft = data.progFillDrafts[id];
         if (draft && Array.isArray(draft.values) && draft.values.every(function (value) { return typeof value === 'string'; })) {
-          state.progFillDrafts[id] = { values: draft.values, submitted: draft.submitted === true };
+          state.progFillDrafts[id] = {
+            values: draft.values,
+            submitted: draft.submitted === true,
+            revision: draft.revision || 1,
+            previous: Array.isArray(draft.previous) ? draft.previous.filter(function (value) { return typeof value === 'string'; }) : []
+          };
         }
       });
     }
@@ -1544,7 +1549,7 @@ function buildAskAiPrompt() {
     var parts = [
       '请帮我解答下面这道 Python 编程题：',
       '【题目】' + pq.title + (pq.source ? '（' + pq.source + '）' : ''),
-      pq.prompt
+      (progPracticeMode === 'blanks' && pq.fill && pq.fill.prompt) || pq.prompt
     ];
     var edEl = $('oj-code-editor');
     var draft = edEl ? edEl.value : (hasOwn(state.progDrafts, pq.id) ? state.progDrafts[pq.id] : (pq.starterCode || ''));
@@ -2681,8 +2686,15 @@ function openProgSession(fromHistory) {
 
 function getFillDraft(q) {
   var draft = state.progFillDrafts[q.id];
-  if (!draft || draft.values.length !== q.fill.slots.length) {
-    draft = { values: q.fill.slots.map(function () { return ''; }), submitted: false };
+  var revision = q.fill.revision || 1;
+  if (!draft || draft.revision !== revision || draft.values.length !== q.fill.slots.length) {
+    var previous = draft ? draft.values : [];
+    draft = {
+      values: q.fill.slots.map(function () { return ''; }),
+      submitted: false,
+      revision: revision,
+      previous: previous
+    };
     state.progFillDrafts[q.id] = draft;
   }
   return draft;
@@ -2727,7 +2739,8 @@ function renderFillEditor(q, stage, rs) {
   restart.addEventListener('click', function () {
     if (!window.confirm('清空本题的填空答案，重新开始？')) return;
     cancelOjPending();
-    delete state.progFillDrafts[q.id];
+    draft.values = fill.slots.map(function () { return ''; });
+    draft.submitted = false;
     delete progRunState[q.id + ':fill'];
     save();
     renderProgCodeStage(q);
@@ -2738,6 +2751,7 @@ function renderFillEditor(q, stage, rs) {
 
   var pre = document.createElement('pre');
   var codeEl = document.createElement('code');
+  var submittedValues = [];
   var explanations = document.createElement('section');
   explanations.className = 'fill-explanations';
   explanations.hidden = !draft.submitted;
@@ -2792,6 +2806,15 @@ function renderFillEditor(q, stage, rs) {
       desc.textContent = slot.explanation;
       item.appendChild(label);
       item.appendChild(desc);
+      var mine = document.createElement('details');
+      var summary = document.createElement('summary');
+      summary.textContent = '查看我的填写';
+      var entered = document.createElement('pre');
+      entered.textContent = draft.values[index];
+      submittedValues.push(entered);
+      mine.appendChild(summary);
+      mine.appendChild(entered);
+      item.appendChild(mine);
       item.appendChild(buildCodeCard(slot.answer, '参考写法', []));
       explanations.appendChild(item);
     })(i, fill.slots[i]);
@@ -2806,6 +2829,18 @@ function renderFillEditor(q, stage, rs) {
     ? '本题沿用模拟卷空位，另需把排序后的词频写入 ' + mock.checkFile + '。填写自动保存在当前浏览器。'
     : '多行空会补齐外层缩进，内部缩进由你填写。填写自动保存在当前浏览器。';
   stage.appendChild(note);
+  if (draft.previous.some(function (value) { return value.trim(); })) {
+    var previous = document.createElement('details');
+    previous.className = 'oj-action-note';
+    var previousLabel = document.createElement('summary');
+    previousLabel.textContent = '空位已更新 · 查看旧版填写';
+    previous.appendChild(previousLabel);
+    draft.previous.forEach(function (value, index) {
+      if (!value.trim()) return;
+      previous.appendChild(buildCodeCard(value, '原第 ' + (index + 1) + ' 空', []));
+    });
+    stage.appendChild(previous);
+  }
   return {
     explanations: explanations,
     code: function () {
@@ -2819,6 +2854,7 @@ function renderFillEditor(q, stage, rs) {
     },
     submit: function () {
       draft.submitted = true;
+      submittedValues.forEach(function (element, index) { element.textContent = draft.values[index]; });
       explanations.hidden = false;
       save();
     }
@@ -3358,7 +3394,7 @@ function submitJudge(q, sol, code, rs) {
       return;
     }
     var tc = tests[idx++];
-    runPythonCode(code, tc.input || '', q.files || {}, {}, seq).then(function (res) {
+    runPythonCode(code, tc.input || '', tc.files || q.files || {}, {}, seq).then(function (res) {
       if (seq !== ojRunSeq) return;
       if (res.loadFailed) {
         ojRunning = false;
@@ -3414,7 +3450,12 @@ function submitJudge(q, sol, code, rs) {
   nextCase();
 }
 
+function renderProgPrompt(q) {
+  $('prog-prompt').textContent = (progPracticeMode === 'blanks' && q.fill && q.fill.prompt) || q.prompt;
+}
+
 function renderProgCodeStage(q) {
+  renderProgPrompt(q);
   var stage = $('prog-code-stage');
   setChildren(stage, []);
 
@@ -3476,7 +3517,8 @@ function renderProgCodeStage(q) {
     return;
   }
 
-  var runSolution = fillMode ? q.solutions[0] : sol;
+  if (fillMode && q.fill.tests) judgeQuestion = Object.assign({}, judgeQuestion, { tests: q.fill.tests });
+  var runSolution = fillMode ? null : sol;
   var rs = getProgRunState(judgeQuestion, runSolution, fillMode);
   var fillEditor = null;
   if (fillMode) {
@@ -3878,7 +3920,6 @@ function renderProgStudy() {
   }
 
   $('prog-title').textContent = q.title;
-  $('prog-prompt').textContent = q.prompt;
 
   var tagNodes = [];
   for (var ti3 = 0; ti3 < q.tags.length; ti3++) {

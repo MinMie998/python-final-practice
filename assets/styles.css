@@ -963,6 +963,9 @@ html[data-theme="dark"] .hero.is-mock{
 .fill-explanations h3{margin-bottom:12px}
 .fill-explanations p{margin:4px 0 8px}
 .fill-explanations>div+div{margin-top:14px}
+.fill-explanations details{margin:0 0 8px}
+.fill-explanations summary{cursor:pointer;color:var(--primary)}
+.fill-explanations details pre{white-space:pre-wrap;overflow-wrap:anywhere}
 @media (max-width:640px){.fill-input{font-size:16px}.fill-block{width:min(44ch,calc(100% - 4rem))}}
 
 .draft-pad{

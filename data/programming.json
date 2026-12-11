@@ -53,20 +53,18 @@
       "judgeType": "turtle",
       "fill": {
         "parts": [
-          "import turtle as t\nt.pensize(2)\nfor i in range(",
-          "):\n    t.fd(150)\n    t.left(",
-          ")"
+          "import turtle as t\nt.pensize(2)\n\nfor i in range(4):\n",
+          "\nt.done()"
         ],
         "slots": [
           {
-            "answer": "4",
-            "explanation": "正方形有四条边，因此循环四次。"
-          },
-          {
-            "answer": "90",
-            "explanation": "每走完一条边左转 360 ÷ 4，也就是 90 度。"
+            "answer": "t.fd(150)\nt.left(90)",
+            "explanation": "循环体先前进 150，再左转 90 度。4 次转向加起来是 360 度；换成补角会画出别的图形。",
+            "indent": "    "
           }
-        ]
+        ],
+        "prompt": "用 turtle 绘制一个边长为 150 像素、画笔宽度为 2 的正方形。",
+        "revision": 2
       }
     },
     {
@@ -95,20 +93,18 @@
       "judgeType": "turtle",
       "fill": {
         "parts": [
-          "import turtle as t\nt.pensize(2)\nfor i in range(",
-          "):\n    t.fd(100)\n    t.left(",
-          ")"
+          "import turtle as t\nt.pensize(2)\n\nfor i in range(8):\n",
+          "\nt.done()"
         ],
         "slots": [
           {
-            "answer": "8",
-            "explanation": "每轮画一条边，正八边形需要八轮。"
-          },
-          {
-            "answer": "45",
-            "explanation": "一圈 360 度平均分给八个转角，所以每次转 45 度。"
+            "answer": "t.fd(100)\nt.left(45)",
+            "explanation": "循环体先前进 100，再左转 45 度。8 次转向加起来是 360 度；换成补角会画出别的图形。",
+            "indent": "    "
           }
-        ]
+        ],
+        "prompt": "用 turtle 绘制一个边长为 100 像素、画笔宽度为 2 的八边形。",
+        "revision": 2
       }
     },
     {
@@ -137,20 +133,18 @@
       "judgeType": "turtle",
       "fill": {
         "parts": [
-          "import turtle as t\nt.pensize(2)\nfor i in range(",
-          "):\n    t.fd(150)\n    t.left(",
-          ")"
+          "import turtle as t\nt.pensize(2)\n\nfor i in range(6):\n",
+          "\nt.done()"
         ],
         "slots": [
           {
-            "answer": "6",
-            "explanation": "六条边各画一次。"
-          },
-          {
-            "answer": "60",
-            "explanation": "外角为 360 ÷ 6 = 60 度，填的是海龟的转向角。"
+            "answer": "t.fd(150)\nt.left(60)",
+            "explanation": "循环体先前进 150，再左转 60 度。6 次转向加起来是 360 度；换成补角会画出别的图形。",
+            "indent": "    "
           }
-        ]
+        ],
+        "prompt": "用 turtle 绘制一个边长为 150 像素、画笔宽度为 2 的六边形。",
+        "revision": 2
       }
     },
     {
@@ -179,20 +173,18 @@
       "judgeType": "turtle",
       "fill": {
         "parts": [
-          "import turtle as t\nt.pensize(2)\nfor i in range(",
-          "):\n    t.fd(150)\n    t.left(",
-          ")"
+          "import turtle as t\nt.pensize(2)\n\nfor i in range(8):\n",
+          "\nt.done()"
         ],
         "slots": [
           {
-            "answer": "8",
-            "explanation": "画八段等长的线，得到八角图形。"
-          },
-          {
-            "answer": "135",
-            "explanation": "每段左转 135 度，八段共转 1080 度，画出交叉的星形。"
+            "answer": "t.fd(150)\nt.left(135)",
+            "explanation": "循环体先前进 150，再左转 135 度。8 次转向加起来是 1080 度；换成补角会画出别的图形。",
+            "indent": "    "
           }
-        ]
+        ],
+        "prompt": "用 turtle 连续画出八段长 150 像素的线，得到八角星形图案。海龟沿路径共左转三圈，画笔宽度为 2。",
+        "revision": 2
       }
     },
     {
@@ -220,20 +212,18 @@
       "judgeType": "turtle",
       "fill": {
         "parts": [
-          "import turtle as t\nt.pensize(2)\nfor i in range(",
-          "):\n    t.fd(150)\n    t.left(",
-          ")  #720/9"
+          "import turtle as t\nt.pensize(2)\n\nfor i in range(9):\n",
+          "\nt.done()"
         ],
         "slots": [
           {
-            "answer": "9",
-            "explanation": "每轮画一段，一共走九段。"
-          },
-          {
-            "answer": "80",
-            "explanation": "叠边路线总转角为 720 度，每次转 720 ÷ 9 = 80 度。"
+            "answer": "t.fd(150)\nt.left(80)",
+            "explanation": "循环体先前进 150，再左转 80 度。9 次转向加起来是 720 度；换成补角会画出别的图形。",
+            "indent": "    "
           }
-        ]
+        ],
+        "prompt": "用 turtle 连续画出九段长 150 像素的线，得到闭合的叠边形。海龟沿路径共左转两圈，画笔宽度为 2。",
+        "revision": 2
       }
     },
     {
@@ -263,21 +253,18 @@
       "judgeType": "turtle",
       "fill": {
         "parts": [
-          "import turtle as t\nt.pensize(2)\nfor i in range(4):\n    t.seth(",
-          ")\n    t.fd(150)\n    t.right(90)\n",
-          ""
+          "import turtle as t\nt.pensize(2)\n\nfor i in range(4):\n",
+          "\nt.done()"
         ],
         "slots": [
           {
-            "answer": "90*i",
-            "explanation": "每个叶片的起始方向相差 90 度。"
-          },
-          {
-            "answer": "t.circle(-150, 45)\nt.goto(0,0)",
-            "explanation": "负半径让圆弧向海龟右侧弯曲，画完叶片回到原点再画下一片。",
+            "answer": "t.seth(90*i)\nt.fd(150)\nt.right(90)\nt.circle(-150, 45)\nt.goto(0, 0)",
+            "explanation": "每片扇叶要先调整绝对朝向。圆弧结束必须回到原点，否则下一片会从错误的位置开始。",
             "indent": "    "
           }
-        ]
+        ],
+        "revision": 2,
+        "prompt": "画四叶风轮。第一片朝东，后面的扇叶依次相对它逆时针转 90°、180°、270°。每片从原点前进 150，右转 90°，画顺时针 45° 的圆弧（半径 150），再连回原点。"
       }
     },
     {
@@ -307,7 +294,7 @@
       "judgeType": "turtle",
       "fill": {
         "parts": [
-          "#画彩虹，最内圈半径为100，弧度均为180，画笔大小为20\n#七彩色：colors=[\"red\",\"orange\",\"yellow\",\"green\",\"cyan\",\"blue\",\"green\"]\nimport turtle as t\nt.pensize(20)\nt.penup()\nt.fd(100)\nt.pendown()\nr = 100\ncolors=[\"red\",\"orange\",\"yellow\",\"green\",\"cyan\",\"blue\",\"purple\"]\nfor i in range(7):\n    t.pencolor(",
+          "import turtle as t\nt.pensize(20)\nt.penup()\nt.fd(100)\nt.pendown()\nr = 100\ncolors=[\"red\",\"orange\",\"yellow\",\"green\",\"cyan\",\"blue\",\"purple\"]\nfor i in range(7):\n    t.pencolor(",
           ")\n    t.left(90)\n    t.circle(",
           ")\n    t.left(90)\n    t.penup()\n    t.fd(",
           ")\n    t.pendown()\nt.done()"
@@ -370,7 +357,7 @@
       ],
       "fill": {
         "parts": [
-          "#013 三角形判断\nl=input().split()\nx,y,z=int(l[0]),int(l[1]),int(l[2])\n",
+          "l=input().split()\nx,y,z=int(l[0]),int(l[1]),int(l[2])\n",
           ""
         ],
         "slots": [
@@ -378,6 +365,28 @@
             "answer": "if x+y>z and x+z>y and y+z>x:\n    print(\"yes\")\nelse:\n    print(\"no\")",
             "explanation": "三对边之和都要严格大于第三边；等于时三点共线，输出 no。",
             "indent": ""
+          }
+        ],
+        "tests": [
+          {
+            "label": "样例1（可构成）",
+            "input": "3 4 5",
+            "expected": "yes"
+          },
+          {
+            "label": "样例2（不可构成）",
+            "input": "1 2 3",
+            "expected": "no"
+          },
+          {
+            "label": "样例3（等边）",
+            "input": "5 5 5",
+            "expected": "yes"
+          },
+          {
+            "label": "只能由较短两边决定",
+            "input": "6 1 2",
+            "expected": "no"
           }
         ]
       }
@@ -480,7 +489,7 @@
       ],
       "fill": {
         "parts": [
-          "#021:计算邮资\nl=input().split()\nx,a=int(l[0]),l[1]\n",
+          "l=input().split()\nx,a=int(l[0]),l[1]\n",
           "\nif ",
           ":\n    y += 5\nprint(y)"
         ],
@@ -493,6 +502,33 @@
           {
             "answer": "a=='y'",
             "explanation": "只有输入标记 y 才额外收取 5 元。"
+          }
+        ],
+        "tests": [
+          {
+            "label": "样例1（基础不加急）",
+            "input": "1000 n",
+            "expected": "8"
+          },
+          {
+            "label": "样例2（超重加急）",
+            "input": "1200 y",
+            "expected": "17"
+          },
+          {
+            "label": "样例3（整500超重）",
+            "input": "1500 n",
+            "expected": "12"
+          },
+          {
+            "label": "整档边界",
+            "input": "1500 n",
+            "expected": "12"
+          },
+          {
+            "label": "多出一克，加急",
+            "input": "1501 y",
+            "expected": "21"
           }
         ]
       }
@@ -547,7 +583,7 @@
       ],
       "fill": {
         "parts": [
-          "#求斐波那契数列第k项\n#递归实现\ndef fbi(n):\n",
+          "def fbi(n):\n",
           "\n\nk = eval(input())\nprint(fbi(k))"
         ],
         "slots": [
@@ -597,7 +633,7 @@
       ],
       "fill": {
         "parts": [
-          "#043:奥运奖牌计数\nn=int(input())\nsj=sy=st=0\n\nfor i in range(n):\n",
+          "n=int(input())\nsj=sy=st=0\n\nfor i in range(n):\n",
           "\n\nprint(sj,sy,st,",
           ")"
         ],
@@ -610,6 +646,23 @@
           {
             "answer": "sj+sy+st",
             "explanation": "奖牌总数是三种奖牌的累计值相加。"
+          }
+        ],
+        "tests": [
+          {
+            "label": "样例1（2天）",
+            "input": "2\n1 2 3\n4 5 6",
+            "expected": "5 7 9 21"
+          },
+          {
+            "label": "样例2（3天）",
+            "input": "3\n1 0 3\n3 1 0\n0 3 0",
+            "expected": "4 4 3 11"
+          },
+          {
+            "label": "奖牌列不能写反",
+            "input": "2\n1 0 4\n0 3 2",
+            "expected": "1 3 6 10"
           }
         ]
       }
@@ -647,7 +700,7 @@
       ],
       "fill": {
         "parts": [
-          "#100以内素数之和\nsum = 2\nfor x in range(3,101,2):\n    flag = 1\n",
+          "sum = 2\nfor x in range(3,101,2):\n    flag = 1\n",
           "\n",
           "\nprint(sum)"
         ],
@@ -662,7 +715,8 @@
             "explanation": "只把标记仍为真的数加入总和。2 已单独加入，循环只检查更大的奇数。",
             "indent": "    "
           }
-        ]
+        ],
+        "prompt": "输出 100 以内所有质数之和。已把 2 计入总和，补齐对其他候选数的筛选逻辑。"
       }
     },
     {
@@ -703,7 +757,7 @@
       ],
       "fill": {
         "parts": [
-          "#039:数字统计\nnums=input().split()\nm,n=int(nums[0]),int(nums[1])\nsum = 0\nfor i in ",
+          "nums=input().split()\nm,n=int(nums[0]),int(nums[1])\nsum = 0\nfor i in ",
           ":\n",
           "\nprint(sum)"
         ],
@@ -716,6 +770,23 @@
             "answer": "s=str(i)\nfor j in range(len(s)):\n    if s[j]=='2':\n        sum += 1",
             "explanation": "把整数转成字符串逐位检查。一个数有几个字符 2，就累加几次。",
             "indent": "    "
+          }
+        ],
+        "tests": [
+          {
+            "label": "样例1（2到22）",
+            "input": "2 22",
+            "expected": "6"
+          },
+          {
+            "label": "样例2（2到100）",
+            "input": "2 100",
+            "expected": "20"
+          },
+          {
+            "label": "闭区间只有一个数",
+            "input": "22 22",
+            "expected": "2"
           }
         ]
       }
@@ -819,7 +890,7 @@
       ],
       "fill": {
         "parts": [
-          "#用户登录的三次机会\ncount = 0\nwhile ",
+          "count = 0\nwhile ",
           ":\n    name = input()\n    password = input()\n",
           ""
         ],
@@ -870,7 +941,7 @@
       ],
       "fill": {
         "parts": [
-          "#用蒙特卡罗方法求pi\nimport random\nDARTS = eval(input())\nrandom.seed(123)\nhits = 0.0\nfor i in range(DARTS):\n    x, y = random.random(), random.random()\n",
+          "import random\nDARTS = eval(input())\nrandom.seed(123)\nhits = 0.0\nfor i in range(DARTS):\n    x, y = random.random(), random.random()\n",
           "\npi = ",
           "\nprint(\"{:.6f}\".format(pi))"
         ],
@@ -884,7 +955,8 @@
             "answer": "4 * (hits/DARTS)",
             "explanation": "命中比例近似四分之一圆的面积，乘 4 得到 π 的近似值。"
           }
-        ]
+        ],
+        "prompt": "输入撒点数量，在边长为 1 的正方形内采样，统计落在第一象限单位圆内的点，估算 π 并输出六位小数。随机种子已给出。"
       }
     },
     {
@@ -925,21 +997,17 @@
       ],
       "fill": {
         "parts": [
-          "#随机密码生成\nimport random\n#根据length,生成随机数\ndef genpwd(length):\n",
-          "\n\nlength = eval(input())\nrandom.seed(",
-          ")\nfor i in range(3):\n    print(genpwd(length))"
+          "import random\n\ndef genpwd(length):\n",
+          "\n\nlength = int(input())\nrandom.seed(17)\nfor i in range(3):\n    print(genpwd(length))"
         ],
         "slots": [
           {
-            "answer": "return random.randint(10**(length-1),10**length-1)",
-            "explanation": "length 位正整数从 10 的 length−1 次方到 10 的 length 次方减 1。randint 两端都包含。",
-            "indent": "     "
-          },
-          {
-            "answer": "17",
-            "explanation": "固定随机种子可以让同一环境多次运行时复现结果。"
+            "answer": "low = 10 ** (length - 1)\nhigh = 10 ** length - 1\nreturn random.randint(low, high)",
+            "explanation": "上下界都包含。比如 length 为 2 时只能取 10 到 99；上界填 100 会偶尔得到三位数。",
+            "indent": "    "
           }
-        ]
+        ],
+        "revision": 2
       }
     },
     {
@@ -980,7 +1048,7 @@
       ],
       "fill": {
         "parts": [
-          "#连续质数\n# 判断m是否是质数，是返回True，不是返回False\ndef prime(m):\n    if m<=1:\n        return False\n    elif m==2:\n        return True\n    else:\n",
+          "def prime(m):\n    if m<=1:\n        return False\n    elif m==2:\n        return True\n    else:\n",
           "\n\nn = eval(input())\nc = 0\nwhile ",
           ":\n    if prime(n):\n        c += 1\n        print(\"{}\".format(n),end=",
           ")\n    n += 1"
@@ -998,6 +1066,23 @@
           {
             "answer": "\"\\n\" if (c==5) else \",\"",
             "explanation": "前四项后面打印逗号，最后一项换行。"
+          }
+        ],
+        "tests": [
+          {
+            "label": "样例1（从10开始）",
+            "input": "10",
+            "expected": "11,13,17,19,23"
+          },
+          {
+            "label": "样例2（含边界2）",
+            "input": "2",
+            "expected": "2,3,5,7,11"
+          },
+          {
+            "label": "起点小于 2",
+            "input": "-2",
+            "expected": "2,3,5,7,11"
           }
         ]
       }
@@ -1095,7 +1180,7 @@
       ],
       "fill": {
         "parts": [
-          "#求最大公约数问题\ndef gcd(a,b):\n",
+          "def gcd(a,b):\n",
           "\nlst = input().split()\na,b = int(lst[0]),int(lst[1])\nprint(gcd(a,b))"
         ],
         "slots": [
@@ -1103,6 +1188,23 @@
             "answer": "if a % b == 0:\n    return b\nelse:\n    return gcd(b,a%b)",
             "explanation": "当余数为零时返回除数 b；否则递归计算 b 和余数的最大公约数。",
             "indent": "    "
+          }
+        ],
+        "tests": [
+          {
+            "label": "样例1（12和18）",
+            "input": "12 18",
+            "expected": "6"
+          },
+          {
+            "label": "样例2（100和35）",
+            "input": "100 35",
+            "expected": "5"
+          },
+          {
+            "label": "首个参数较小",
+            "input": "18 48",
+            "expected": "6"
           }
         ]
       }
@@ -1178,7 +1280,7 @@
       ],
       "fill": {
         "parts": [
-          "#汉诺塔问题\n#将src座上的n个盘子，以mid座为中转，移动到dest座\ndef Hanoi(n, src,mid,dest):\n        if( n == 1) : #只需移动一个盘子\n                print(src +  \"->\" + dest)\n                return #递归终止\n",
+          "def Hanoi(n, src,mid,dest):\n        if( n == 1) : #只需移动一个盘子\n                print(src +  \"->\" + dest)\n                return #递归终止\n",
           "\n\nn = int(input())\nHanoi(n, 'A', 'B', 'C');"
         ],
         "slots": [
@@ -1228,7 +1330,7 @@
       ],
       "fill": {
         "parts": [
-          "#字符计数\nn = int(input())\ncn = []\nfor i in range(n):\n    ch = ",
+          "n = int(input())\ncn = []\nfor i in range(n):\n    ch = ",
           "\n    s1 = input().split()\n    for ss in s1:\n",
           "\n    for m in cn:\n        print(m,end=\" \")\n    cn = []\n    print()"
         ],
@@ -1241,6 +1343,23 @@
             "answer": "ss = ss.lower()\ncn.append(ss.count(ch))",
             "explanation": "单词也转成小写，用 count 统计字符出现次数，并记录到结果列表。",
             "indent": "        "
+          }
+        ],
+        "tests": [
+          {
+            "label": "样例1（1组）",
+            "input": "1\na\nApple Banana Cat",
+            "expected": "1 3 1"
+          },
+          {
+            "label": "样例2（2组）",
+            "input": "2\no\nHello World\nc\nCat Code",
+            "expected": "1 1\n1 1"
+          },
+          {
+            "label": "大小写和重复字符",
+            "input": "1\nA\naAa BBB aB",
+            "expected": "3 0 1"
           }
         ]
       }
@@ -1334,7 +1453,7 @@
       ],
       "fill": {
         "parts": [
-          "#校门口的树\n#good[i] 为True表示坐标i的树还在\n#sum是python函数，可以求列表元素和\ns = input().split()\nL,M = int(s[0]),int(s[1])\ngood = ",
+          "s = input().split()\nL,M = int(s[0]),int(s[1])\ngood = ",
           "\nfor i in range(M):\n    s = input().split()\n    start,end = int(s[0]),int(s[1])\n",
           "\nprint(sum(good))"
         ],
@@ -1347,6 +1466,23 @@
             "answer": "for k in range(start,end + 1):\n    good[k] = False",
             "explanation": "闭区间两端都要移除；布尔列表中已移除的位置置为 False，区间重叠也只扣一次。",
             "indent": "    "
+          }
+        ],
+        "tests": [
+          {
+            "label": "样例1（标准例）",
+            "input": "500 3\n150 300\n100 200\n470 471",
+            "expected": "298"
+          },
+          {
+            "label": "样例2（小区间）",
+            "input": "10 2\n0 2\n5 7",
+            "expected": "5"
+          },
+          {
+            "label": "首尾区间和重复移除",
+            "input": "5 3\n0 1\n1 3\n5 5",
+            "expected": "1"
           }
         ]
       }
@@ -1388,7 +1524,7 @@
       ],
       "fill": {
         "parts": [
-          "#石头剪刀布\n#判断出拳结果，0平 1A赢 2B赢\ndef result(a,b):\n",
+          "def result(a,b):\n",
           "\n\nnums = input().split()\nn,na,nb = int(nums[0]),int(nums[1]),int(nums[2])\nla=input().split()\nlb=input().split()\nwinA=0\nwinB=0\n\nfor i in range(n):\n    y = ",
           "\n    if y==1:\n        winA += 1\n    elif y==2:\n        winB += 1\n\nif winA>winB:\n    print('A')\nelif winA<winB:\n    print('B')\nelse:\n    print(\"draw\")"
         ],
@@ -1437,7 +1573,7 @@
       ],
       "fill": {
         "parts": [
-          "#学生排序\n#列表多级排序 [(姓名,年龄,成绩),(),()]\n#先按年龄从大到小排序，年龄相同的按成绩从高到低排\n#成绩相同的，按姓名从小到大排。\nn = int(input())\nstudents = []\nfor i in range(n):\n",
+          "n = int(input())\nstudents = []\nfor i in range(n):\n",
           "\nstudents.sort(",
           ")\nfor x in students:\n    print(x[0],x[1],x[2])"
         ],
@@ -1450,6 +1586,19 @@
           {
             "answer": "key = lambda x : (-x[2],-x[1],x[0])",
             "explanation": "按题目测试要求先按成绩降序，再按年龄降序，最后按姓名升序。负号把数字的升序转换为原值降序。"
+          }
+        ],
+        "prompt": "第一行输入学生人数，每位学生占一行，依次是姓名、年龄、成绩。先按成绩从高到低，同分按年龄从大到小，前两项相同按姓名升序。输出排序后的全部记录。",
+        "tests": [
+          {
+            "label": "样例1",
+            "input": "3\nTom 18 90\nAmy 19 90\nBob 18 95",
+            "expected": "Bob 18 95\nAmy 19 90\nTom 18 90"
+          },
+          {
+            "label": "三层排序键",
+            "input": "6\nZoe 18 95\nAmy 18 95\nBob 20 95\nC 20 90\nD 21 90\nE 20 100",
+            "expected": "E 20 100\nBob 20 95\nAmy 18 95\nZoe 18 95\nD 21 90\nC 20 90"
           }
         ]
       }
@@ -1553,8 +1702,8 @@
       ],
       "fill": {
         "parts": [
-          "#扑克牌排序\n#列表多级排序 [(牌面,花色),(),()]  相同牌面的按照花色（h>s>d>c）顺序排。\n# 牌面大小：2>A>K>Q>J>10>9>……>4>3\n#排序规则函数，先按版面大小，相同牌面的按照花色（h>s>d>c）顺序\ndef f(card):\n   colors = 'hsdc'\n   nums = ['2',\"A\",\"K\",\"Q\",\"J\",'10',\"9\",\"8\",\"7\",\"6\",'5',\"4\",\"3\"]\n   return ",
-          "\n\n#用异常处理输入\nwhile True:\n   try:\n      s = input().split()\n   except:\n      break\n   s.sort(",
+          "def f(card):\n   colors = 'hsdc'\n   nums = ['2',\"A\",\"K\",\"Q\",\"J\",'10',\"9\",\"8\",\"7\",\"6\",'5',\"4\",\"3\"]\n   return ",
+          "\n\nwhile True:\n   try:\n      s = input().split()\n   except:\n      break\n   s.sort(",
           ")\n   for x in s:\n      print(x,end= \" \")\n   print(\"\")"
         ],
         "slots": [
@@ -1565,6 +1714,23 @@
           {
             "answer": "key=f",
             "explanation": "sort 逐张调用 f 计算排序键，并直接修改原列表。"
+          }
+        ],
+        "tests": [
+          {
+            "label": "样例1（单行）",
+            "input": "h2 sA d3 c2",
+            "expected": "h2 c2 sA d3"
+          },
+          {
+            "label": "样例2（含10与多组）",
+            "input": "c10 d10 hA s2\nd3 c3",
+            "expected": "s2 hA d10 c10\nd3 c3"
+          },
+          {
+            "label": "两位数与同牌面",
+            "input": "c10 h9 s10 h10 dA",
+            "expected": "dA h10 s10 c10 h9"
           }
         ]
       }
@@ -1602,9 +1768,9 @@
       ],
       "fill": {
         "parts": [
-          "#图像模糊处理\n#二维列表的遍历，通常是按行逐列\n#深拷贝，才能实现完整复制\nimport copy\nn,m = map(int,input().split())\n#构造二维列表[[],[],[],...]\na = []\nfor i in range(n):\n    a.append(list(map(int,input().split())))\n#上下左右元素\nb = ",
+          "import copy\nn,m = map(int,input().split())\na = []\nfor i in range(n):\n    a.append(list(map(int,input().split())))\nb = ",
           "\n",
-          "\n#分行逐行输出\nfor i in range(n):\n    for j in range(m):\n        print(b[i][j],end=\" \")\n    print(\"\")"
+          "\nfor i in range(n):\n    for j in range(m):\n        print(b[i][j],end=\" \")\n    print(\"\")"
         ],
         "slots": [
           {
@@ -1615,6 +1781,19 @@
             "answer": "for i in range(1,n-1):\n    for j in range(1,m-1):\n        b[i][j] = round((a[i][j]+a[i-1][j]+a[i+1][j]+a[i][j-1]+a[i][j+1])/5)",
             "explanation": "只更新内部像素；取原图中心、上、下、左、右五处求均值后四舍五入。",
             "indent": ""
+          }
+        ],
+        "prompt": "输入 n 行 m 列的像素矩阵。边界像素保持原值；每个内部像素取原图的自身、上、下、左、右五个像素的平均值，四舍五入后输出。",
+        "tests": [
+          {
+            "label": "样例1（3x3矩阵）",
+            "input": "3 3\n100 0 100\n0 100 0\n100 0 100",
+            "expected": "100 0 100\n0 20 0\n100 0 100"
+          },
+          {
+            "label": "相邻内部格不能互相影响",
+            "input": "3 4\n0 0 0 0\n0 20 5 0\n0 0 0 0",
+            "expected": "0 0 0 0\n0 5 5 0\n0 0 0 0"
           }
         ]
       }
@@ -1651,18 +1830,33 @@
       ],
       "fill": {
         "parts": [
-          "#矩阵转置\n#二维列表的遍历，通常是按行逐列\nn,m = map(int,input().split())\na = []\nb = []\n\n#a的每个元素都是一个列表，那么a就是一个二维列表，即矩阵\n#a的每个元素相当于矩阵的一行\nfor i in range(n):\n    a.append(list(map(int,input().split())))\n\n#创建b并赋初值0\nb = ",
-          "\n\n#赋值b[i][j]并打印\nfor i in range(m):\n    for j in range(n):\n        b[i][j] = ",
-          "\n        print(b[i][j],end = \" \")\n    print(\"\")"
+          "n, m = map(int, input().split())\na = [list(map(int, input().split())) for _ in range(n)]\n\n",
+          "\n\nfor row in b:\n    print(*row, sep=\" \", end=\" \\n\")"
         ],
         "slots": [
           {
-            "answer": "[[0 for j in range(n)] for i in range(m)]",
-            "explanation": "n 行 m 列转置后得到 m 行 n 列；每一行都要单独创建。"
+            "answer": "b = []\nfor j in range(m):\n    row = []\n    for i in range(n):\n        row.append(a[i][j])\n    b.append(row)",
+            "explanation": "原矩阵每一列组成新矩阵的一行，所以外层走 m 列，内层走 n 行。每次新建 row，避免多行指向同一个列表。",
+            "indent": ""
+          }
+        ],
+        "revision": 2,
+        "prompt": "输入 n 行 m 列的整数矩阵 a，构造转置矩阵 b 并逐行输出。例如两行 1 2 3、4 5 6 转置后为三行 1 4、2 5、3 6。",
+        "tests": [
+          {
+            "label": "样例1（2x3转3x2）",
+            "input": "2 3\n1 2 3\n4 5 6",
+            "expected": "1 4\n2 5\n3 6"
           },
           {
-            "answer": "a[j][i]",
-            "explanation": "转置交换行列，因此新矩阵 [i][j] 对应原矩阵 [j][i]。"
+            "label": "单列转单行",
+            "input": "3 1\n1\n2\n3",
+            "expected": "1 2 3"
+          },
+          {
+            "label": "非方阵不可互换长宽",
+            "input": "2 3\n-1 2 3\n4 0 6",
+            "expected": "-1 4\n2 0\n3 6"
           }
         ]
       }
@@ -1700,8 +1894,8 @@
       ],
       "fill": {
         "parts": [
-          "#校园食宿预订系统\n#整数n和m，代表有n个学生订餐，共有m个可选的菜\nimport copy\nn,m = map(int,input().split())\n#构造点菜字典{菜名:[单价,可订份数],...} 如：{\"yangroupaomo\":[13,10]}\nda = { }\nfor i in range(m):\n    s1 = input().split()\n    da[s1[0]] = ",
-          "\n\n#深拷贝da 给 db,在字典db上进行操作\ndb = copy.deepcopy(da)\n\n#整数total表示食堂的收入\n#读取每位学生的订餐信息，在可订情况下累加单价并减少可订份数\ntotal = 0\nfor i in range(n):\n    s2 = input().split()\n    for k in s2:\n",
+          "import copy\nn,m = map(int,input().split())\nda = { }\nfor i in range(m):\n    s1 = input().split()\n    da[s1[0]] = ",
+          "\n\ndb = copy.deepcopy(da)\n\ntotal = 0\nfor i in range(n):\n    s2 = input().split()\n    for k in s2:\n",
           "\n\nprint(total)"
         ],
         "slots": [
@@ -1713,6 +1907,19 @@
             "answer": "if db[k][1] > 0:\n    total += db[k][0]\n    db[k][1] = db[k][1] - 1",
             "explanation": "有库存才计入单价并减少一份。售空后再收到同一道菜的请求时不收费。",
             "indent": "        "
+          }
+        ],
+        "prompt": "第一行输入学生数 n 和菜品数 m。接下来 m 行给出菜名、单价和库存，之后 n 行给出每位学生点的菜。按输入顺序接受有库存的请求，输出全部成功订单的总收入。",
+        "tests": [
+          {
+            "label": "样例1（含售罄判断）",
+            "input": "2 2\nrice 5 1\nnoodle 8 2\nrice noodle\nrice noodle",
+            "expected": "21"
+          },
+          {
+            "label": "同一道菜卖完后又被请求",
+            "input": "3 2\na 3 1\nb 5 2\na b\na b\na b",
+            "expected": "13"
           }
         ]
       }
@@ -1754,7 +1961,7 @@
       ],
       "fill": {
         "parts": [
-          "#数字不同数之和\n# 平均代码：3行\n# 应用集合的去重功能及 map(),set(),sum()等内置函数\n#如n为\"123123\"，则sn={1,2,3}\nn = input()\nsn = ",
+          "n = input()\nsn = ",
           "\nprint(",
           ")"
         ],
@@ -1766,6 +1973,23 @@
           {
             "answer": "sum(sn)",
             "explanation": "把去重后的整数相加。"
+          }
+        ],
+        "tests": [
+          {
+            "label": "样例1",
+            "input": "123123",
+            "expected": "6"
+          },
+          {
+            "label": "样例2",
+            "input": "9981",
+            "expected": "18"
+          },
+          {
+            "label": "含 0 和多种重复数字",
+            "input": "10022102",
+            "expected": "3"
           }
         ]
       }
@@ -1806,9 +2030,9 @@
       ],
       "fill": {
         "parts": [
-          "#英文文本词频统计\n# Hamlet英文词频统计\n# 1 读文件\n# 2 小写、去噪、分词，构造词频字典\n# 3 将词频字典转换为列表，按排序规则排序\n# 4 格式化输出\n\n#获取小写去噪后的文本，各单词之间统一用空格分隔\ndef getText():\n    txt = open(\"hamlet.txt\", \"r\").read()\n",
-          "\n    return txt\n\nhamletTxt = getText()\n#遍历单词列表，构造词频字典{单词:出现次数,...} 用字典的get方法\nwords  = hamletTxt.split()\ncounts = {}\n",
-          "\n\n#转换为列表后排序，输出结果\nitems = list(counts.items())\nitems.sort(",
+          "\ndef getText():\n    txt = open(\"hamlet.txt\", \"r\").read()\n",
+          "\n    return txt\n\nhamletTxt = getText()\nwords  = hamletTxt.split()\ncounts = {}\n",
+          "\n\nitems = list(counts.items())\nitems.sort(",
           ")\nfor i in range(10):\n    word, count = items[i]\n    print (word)  #输出出现最多的10个单词\n  # print (\"{0:<10}{1:>5}\".format(word, count))  输出出现最多的10个单词和其出现次数"
         ],
         "slots": [
@@ -1931,8 +2155,8 @@
       ],
       "fill": {
         "parts": [
-          "#文件字符分布\n#打开文件并一次性读取内容\nf = open(\"latex.log\")\ntxt = f.read()\n\n#构造字符频率字典\nd = {}\n",
-          "\n    else:\n        continue\n\n#使用 ord('a')+i 配合 range()函数 可以遍历一个连续的字符表。\nprint(\"共{}字符\".format(len(txt)), end=\"\")\nfor i in range(26):\n    if ",
+          "f = open(\"latex.log\")\ntxt = f.read()\n\nd = {}\n",
+          "\n    else:\n        continue\n\nprint(\"共{}字符\".format(len(txt)), end=\"\")\nfor i in range(26):\n    if ",
           ":\n        print(\",{}:{}\".format(chr(ord('a')+i), d[chr(ord('a')+i)]), end=\"\")"
         ],
         "slots": [
@@ -1944,6 +2168,22 @@
           {
             "answer": "d.get(chr(ord('a')+i), 0) != 0",
             "explanation": "用 ord 和 chr 遍历 a 到 z。未出现的字母没有键，用 get 读取为 0 才不会报错。"
+          }
+        ],
+        "prompt": "读取 latex.log，输出总字符数，再按 a 到 z 的顺序输出实际出现过的小写字母及次数。输出示例为“共6字符,a:2,c:1”。",
+        "tests": [
+          {
+            "label": "虚拟文件 latex.log",
+            "input": "",
+            "expected": "共43字符,a:1,b:1,c:1,d:1,e:3,f:1,g:1,h:2,i:1,j:1,k:1,l:1,m:1,n:1,o:4,p:1,q:1,r:2,s:1,t:2,u:2,v:1,w:1,x:1,y:1,z:1"
+          },
+          {
+            "label": "文件只有少数小写字母",
+            "input": "",
+            "expected": "共6字符,a:2,c:1",
+            "files": {
+              "latex.log": "Aaa c!"
+            }
           }
         ]
       }
@@ -1984,7 +2224,7 @@
       ],
       "fill": {
         "parts": [
-          "#文件独特行数\n#应用集合\"去重\"功能。\n#独特行数 = 去重后的总行数 - 去重后的重复行\nf = open(\"latex.log\")\nls = f.readlines()\n\n#ls.remove()可以去掉某一个元素\n",
+          "f = open(\"latex.log\")\nls = f.readlines()\n\n",
           "\n\nt = set(ls)\nprint(\"共{}独特行\".format(",
           "))\nf.close()"
         ],
@@ -1997,6 +2237,22 @@
           {
             "answer": "len(s)-len(t)",
             "explanation": "不同的行总数减去重复出现的行的种类数，得到恰好出现一次的行数。"
+          }
+        ],
+        "prompt": "读取 latex.log，输出其中恰好出现一次的行数。两行内容完全相同就视为重复，输出格式为“共N独特行”。",
+        "tests": [
+          {
+            "label": "虚拟文件 latex.log",
+            "input": "",
+            "expected": "共2独特行"
+          },
+          {
+            "label": "三次重复仍只算一种重复行",
+            "input": "",
+            "expected": "共1独特行",
+            "files": {
+              "latex.log": "a\na\nb\na\nc\nc\n"
+            }
           }
         ]
       }
@@ -2037,7 +2293,7 @@
       ],
       "fill": {
         "parts": [
-          "#CSV格式清洗与转换\nf = open(\"data.csv\")\nls = f.readlines()\nls = ",
+          "f = open(\"data.csv\")\nls = f.readlines()\nls = ",
           "\nlt = []\nfor item in ls:\n",
           "\n    print(",
           ")\nf.close()\n#注意：使用strip()方法去掉每行最后的回车，使用replace()去掉每行元素两侧的空格。"
@@ -2055,6 +2311,21 @@
           {
             "answer": "\";\".join(lt)",
             "explanation": "用分号把字段拼回字符串，行尾没有多余的分号。"
+          }
+        ],
+        "tests": [
+          {
+            "label": "虚拟文件 data.csv",
+            "input": "",
+            "expected": "9;8;7\n6;5;4\n3;2;1"
+          },
+          {
+            "label": "行列反转且保留空字段",
+            "input": "",
+            "expected": "6;5;4\n3;;1",
+            "files": {
+              "data.csv": " 1 , , 3\n4,5,6\n"
+            }
           }
         ]
       }
@@ -2098,9 +2369,9 @@
       ],
       "fill": {
         "parts": [
-          "#文件处理综合练习\nimport re\nresultDict = { } #用于存放统计结果的字典\n\n#构造字典varyWordsDict,并返回字典。字典中的每个元素为 变化形式:原型，如 {\"acts\":\"act\",\"acting\":\"act\"...}\ndef makeVaryWordsDict():\n    vary_words = {}\n    # 元素为 变化形式:原型，如 {\"acts\":\"act\",\"acting\":\"act\"...}\n    f = open(\"word_varys.txt\", \"r\", encoding=\"utf-8\")\n    lines = f.readlines()\n    f.close()\n    L = len(lines)\n    for i in range(0, L, 2):  # 每两行是一个单词的原型及变化形式\n        word = lines[i].strip()  # 单词原型\n",
-          "\n    return vary_words\n\n#构造四级单词集合 cet4Set,并返回集合。\ndef makeCet4Set():\n    cet4words = set([])\n    f = open( \"cet4words.txt\",\"r\",encoding=\"utf-8\")\n    lines = f.readlines()\n    f.close()\n    for line in lines:\n        cet4words.add(line.strip())  #将四级单词加入集合\n    return cet4words\n\ndef makeSplitStr(txt):\n    splitChars = set([])\n    #下面找出所有文件中非字母的字符，作为分隔符\n    for c in txt:\n        if not ( c >= 'a' and c <= 'z' or c >= 'A' and c <= 'Z'):\n            splitChars.add(c) #非字母的字符都是分隔字符\n    splitStr = \"\"\n    #下面生成用于 re.split的分隔符字符串\n    for c in splitChars:\n        if c in ['.','?','!','\"',\"'\",'(',')', '|','*','$','\\\\','[',']','^','{','}']:\n            splitStr += \"\\\\\" + c + \"|\"\n        else:\n            splitStr +=  c + \"|\"\n    splitStr+=\" \"\n    return splitStr\n\ndef countFile(filename,resultDict,varyWordDict,cet4Set):\n    try:\n        f = open(filename,\"r\",encoding=\"utf-8\")\n    except Exception as e:\n        print(e)\n        return\n    txt = f.read()  #将文章全部内容读入字符串 txt\n    f.close()\n    splitStr = makeSplitStr(txt)\n    lst = re.split(splitStr,txt)\n    #遍历lst，对其中的每个单词，小写化，到字典varyWordsDict中查其原型。\n    #如果找到，将单词变为原型；找不到，就认为该单词本身就是原型。\n    #然后用该单词的原型再到四级集合中查找，若是四级单词，则统计词频，不是则忽略\n",
-          "\n\ndef main():\n    varyWordsDict = makeVaryWordsDict()\n    cet4Set = makeCet4Set()\n    countFile(\"a1.txt\", resultDict, varyWordsDict,cet4Set)\n\n    lst = list(resultDict.items())\n    lst.sort(key=lambda x: x[0])  # 单词按词典序排序\n\n    #写入结果文件\n    f = open(\"r1.txt\", \"w\", encoding=\"utf-8\")\n    for x in lst:\n        f.write(",
+          "import re\nresultDict = { } #用于存放统计结果的字典\n\ndef makeVaryWordsDict():\n    vary_words = {}\n    f = open(\"word_varys.txt\", \"r\", encoding=\"utf-8\")\n    lines = f.readlines()\n    f.close()\n    L = len(lines)\n    for i in range(0, L, 2):  # 每两行是一个单词的原型及变化形式\n        word = lines[i].strip()  # 单词原型\n",
+          "\n    return vary_words\n\ndef makeCet4Set():\n    cet4words = set([])\n    f = open( \"cet4words.txt\",\"r\",encoding=\"utf-8\")\n    lines = f.readlines()\n    f.close()\n    for line in lines:\n        cet4words.add(line.strip())  #将四级单词加入集合\n    return cet4words\n\ndef makeSplitStr(txt):\n    splitChars = set([])\n    for c in txt:\n        if not ( c >= 'a' and c <= 'z' or c >= 'A' and c <= 'Z'):\n            splitChars.add(c) #非字母的字符都是分隔字符\n    splitStr = \"\"\n    for c in splitChars:\n        if c in ['.','?','!','\"',\"'\",'(',')', '|','*','$','\\\\','[',']','^','{','}']:\n            splitStr += \"\\\\\" + c + \"|\"\n        else:\n            splitStr +=  c + \"|\"\n    splitStr+=\" \"\n    return splitStr\n\ndef countFile(filename,resultDict,varyWordDict,cet4Set):\n    try:\n        f = open(filename,\"r\",encoding=\"utf-8\")\n    except Exception as e:\n        print(e)\n        return\n    txt = f.read()  #将文章全部内容读入字符串 txt\n    f.close()\n    splitStr = makeSplitStr(txt)\n    lst = re.split(splitStr,txt)\n",
+          "\n\ndef main():\n    varyWordsDict = makeVaryWordsDict()\n    cet4Set = makeCet4Set()\n    countFile(\"a1.txt\", resultDict, varyWordsDict,cet4Set)\n\n    lst = list(resultDict.items())\n    lst.sort(key=lambda x: x[0])  # 单词按词典序排序\n\n    f = open(\"r1.txt\", \"w\", encoding=\"utf-8\")\n    for x in lst:\n        f.write(",
           ")\n    f.close()\n\nmain()"
         ],
         "slots": [
@@ -2155,9 +2426,9 @@
       ],
       "fill": {
         "parts": [
-          "#体育竞技分析\nimport random as r\ndef printInfo():\n    print(\"这个程序模拟两个选手A和B的某种竞技比赛\")\n    print(\"程序运行需要A和B的能力值（以0到1之间的小数表示）\")\ndef getInputs():\n    proA = eval(input(\"请输入选手A的能力值(0-1): \"))\n    proB = eval(input(\"请输入选手B的能力值(0-1): \"))\n    n = eval(input(\"模拟比赛的场次: \"))\n    return (proA,proB,n)\n\n#判断一场比赛是否结束 (15分胜一场)\ndef gameOver(scoreA,scoreB):\n    if scoreA==15 or scoreB==15:\n        return True\n    else:\n        return False\n\n#比赛规则：\n#双人击球比赛：A & B，回合制，每球必争，15分胜一场\n#开始时一方先发球，直至判分，接下来胜者发球\n#模拟一场比赛，传入A、B的能力值，返回一局比赛的分值\ndef simOneGame(proA,proB):\n    scoreA,scoreB = 0,0\n    con = r.choice([1,2])\n    while ",
+          "import random as r\ndef printInfo():\n    print(\"这个程序模拟两个选手A和B的某种竞技比赛\")\n    print(\"程序运行需要A和B的能力值（以0到1之间的小数表示）\")\ndef getInputs():\n    proA = eval(input(\"请输入选手A的能力值(0-1): \"))\n    proB = eval(input(\"请输入选手B的能力值(0-1): \"))\n    n = eval(input(\"模拟比赛的场次: \"))\n    return (proA,proB,n)\n\ndef gameOver(scoreA,scoreB):\n    if scoreA==15 or scoreB==15:\n        return True\n    else:\n        return False\n\ndef simOneGame(proA,proB):\n    scoreA,scoreB = 0,0\n    con = r.choice([1,2])\n    while ",
           ":\n        if con == 1:\n            if ",
-          ":\n                scoreA += 1\n            else:\n                scoreB += 1\n                con = 2\n        else:\n            if proB >= r.random():\n                scoreB += 1\n            else:\n                scoreA += 1\n                con = 1\n    return (scoreA,scoreB)\n\n#模拟N场比赛，传入A、B的能力值和总比赛场数，返回A、B胜利场数\ndef simNGames(proA,proB,n):\n    print(\"竞技分析开始，共模拟{}场比赛\".format(n))\n    winsA,winsB = 0,0\n    for i in range(n):\n",
+          ":\n                scoreA += 1\n            else:\n                scoreB += 1\n                con = 2\n        else:\n            if proB >= r.random():\n                scoreB += 1\n            else:\n                scoreA += 1\n                con = 1\n    return (scoreA,scoreB)\n\ndef simNGames(proA,proB,n):\n    print(\"竞技分析开始，共模拟{}场比赛\".format(n))\n    winsA,winsB = 0,0\n    for i in range(n):\n",
           "\n    return (winsA,winsB)\n\ndef printSummary(proA,proB,n,winsA,winsB):\n    print(\"选手A获胜{}场比赛，占比{:.1%}\".format(winsA,winsA/n))\n    print(\"选手B获胜{}场比赛，占比{:.1%}\".format(winsB,winsB/n))\n    print(\"能力值：{:.2f}  v.s. {:.2f}\".format(proA,proB))\n    print(\"获胜数：{:.1%}  v.s. {:.1%}\".format(winsA/n,winsB/n))\n\ndef main():\n    printInfo()\n    proA,proB,n = getInputs()\n    winsA,winsB = simNGames(proA,proB,n)\n    printSummary(proA,proB,n,winsA,winsB)\n\nmain()"
         ],
         "slots": [
