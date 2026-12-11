@@ -942,47 +942,29 @@ html[data-theme="dark"] .hero.is-mock{
   flex-wrap:wrap;
   margin-bottom:10px;
 }
-.blank-slot{
-  display:inline-flex;
-  align-items:center;
-  gap:4px;
-  padding:1px 8px;
-  margin:0 2px;
-  border-radius:6px;
-  border:1.5px dashed #818CF8;
-  background:rgba(99,102,241,.18);
-  color:#E0E7FF;
-  font:600 13px Consolas,monospace;
+.fill-editor .code-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.fill-editor pre{overflow:auto}
+.fill-input{
+  box-sizing:border-box;
+  width:18ch;
+  max-width:100%;
   vertical-align:baseline;
+  padding:4px 7px;
+  border:1px dashed #94a3b8;
+  border-radius:6px;
+  background:#16243e;
+  color:#f8fafc;
+  font:inherit;
 }
-.blank-slot.is-editing{border-style:solid;border-color:#FBBF24;background:rgba(251,191,36,.22);color:#FEF3C7}
-.blank-slot.is-ok{border-style:solid;border-color:#34D399;background:rgba(16,185,129,.22);color:#A7F3D0}
-.blank-slot.is-err{border-style:solid;border-color:#FB7185;background:rgba(244,63,94,.22);color:#FECDD3}
-.blank-slot.is-revealed{border-style:solid;border-color:#60A5FA;background:rgba(59,130,246,.22);color:#DBEAFE}
+.fill-input::placeholder{color:#c0cce1;opacity:1}
+.fill-input:focus{outline:2px solid #a5b4fc;outline-offset:1px}
+.fill-block{width:min(52ch,calc(100% - 3rem));vertical-align:top;resize:vertical;tab-size:4}
+.fill-explanations{margin-top:18px}
+.fill-explanations h3{margin-bottom:12px}
+.fill-explanations p{margin:4px 0 8px}
+.fill-explanations>div+div{margin-top:14px}
+@media (max-width:640px){.fill-input{font-size:16px}.fill-block{width:min(44ch,calc(100% - 4rem))}}
 
-.blank-editor{
-  display:flex;
-  align-items:center;
-  gap:8px;
-  flex-wrap:wrap;
-  padding:10px 12px;
-  background:var(--surface-2);
-  border:1px solid var(--primary-ring);
-  border-radius:12px;
-  margin:10px 0;
-}
-.blank-editor-label{font:700 13px Consolas,monospace;color:var(--primary);flex-shrink:0}
-.blank-input{
-  flex:1;
-  min-width:160px;
-  min-height:38px;
-  padding:6px 10px;
-  border:1px solid var(--line-strong);
-  background:var(--surface);
-  border-radius:9px;
-  font:500 14.5px Consolas,monospace;
-}
-.blank-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .draft-pad{
   width:100%;
   min-height:190px;
