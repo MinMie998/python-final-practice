@@ -2867,6 +2867,10 @@ function renderFillEditor(q, stage, rs) {
     ? '本题沿用模拟卷空位，另需把排序后的词频写入 ' + mock.checkFile + '。填写自动保存在当前浏览器。'
     : '多行空会补齐外层缩进，内部缩进由你填写。填写自动保存在当前浏览器。';
   stage.appendChild(note);
+  var debugHint = document.createElement('p');
+  debugHint.className = 'oj-action-note';
+  debugHint.textContent = '可以先填部分再运行。自测时会跳过留空的整段；执行到留空的表达式会提示空号。提交前需填完。';
+  stage.appendChild(debugHint);
   if (draft.previous.some(function (value) { return value.trim(); })) {
     var previous = document.createElement('details');
     previous.className = 'oj-action-note';
@@ -2881,14 +2885,20 @@ function renderFillEditor(q, stage, rs) {
   }
   return {
     explanations: explanations,
-    code: function () {
-      var firstEmpty = draft.values.findIndex(function (value) { return !value.trim(); });
-      if (firstEmpty !== -1) {
-        showToast('请先填写第 ' + (firstEmpty + 1) + ' 空');
-        pre.querySelectorAll('.fill-input')[firstEmpty].focus();
+    assembly: function (requireComplete) {
+      var missing = [];
+      var values = draft.values.map(function (value, index) {
+        if (value.trim()) return value;
+        var number = index + 1;
+        missing.push(number);
+        return hasOwn(fill.slots[index], 'indent') ? 'pass' : '__cx_unfilled_blank_' + number + '__';
+      });
+      if (requireComplete && missing.length) {
+        showToast('请先填写第 ' + missing[0] + ' 空');
+        pre.querySelectorAll('.fill-input')[missing[0] - 1].focus();
         return null;
       }
-      return assembleFillCode(fill, draft.values);
+      return { code: assembleFillCode(fill, values), missing: missing };
     },
     submit: function () {
       draft.submitted = true;
@@ -3195,6 +3205,13 @@ function renderOjOutput(q, rs) {
   head.appendChild(rightWrap);
   panel.appendChild(head);
 
+  if (res.missingBlanks && res.missingBlanks.length) {
+    var partial = document.createElement('p');
+    partial.className = 'oj-action-note';
+    partial.textContent = '部分自测 · 第 ' + res.missingBlanks.join('、') + ' 空留空';
+    panel.appendChild(partial);
+  }
+
   var writtenKeys = [];
   for (var wk in res.written) {
     if (hasOwn(res.written, wk)) writtenKeys.push(wk);
@@ -3324,7 +3341,9 @@ function setOjButtonsBusy(busy) {
   if (checkDrawing) {
     var qid = displayedProgId;
     var run = progRunState[qid + (progPracticeMode === 'blanks' ? ':fill' : '')];
-    checkDrawing.disabled = busy || (!contains(state.mockPassed, qid) && !(run && run.lastRun && run.lastRun.ok));
+    var result = run && run.lastRun;
+    var completed = result && result.ok && !(result.missingBlanks && result.missingBlanks.length);
+    checkDrawing.disabled = busy || (!contains(state.mockPassed, qid) && !completed);
   }
   var ids = ['oj-run-btn', 'oj-submit-btn', 'oj-clear-canvas-btn'];
   for (var i = 0; i < ids.length; i++) {
@@ -3333,7 +3352,7 @@ function setOjButtonsBusy(busy) {
   }
 }
 
-function runSelfTest(q, sol, code, rs) {
+function runSelfTest(q, sol, code, rs, missingBlanks) {
   if (ojRunning) { showToast('正在执行中，请稍候...'); return; }
   flushDraftSave();
   if (code === undefined) code = state.progDrafts[q.id] || '';
@@ -3350,6 +3369,10 @@ function runSelfTest(q, sol, code, rs) {
   runPythonCode(code, rs.stdin, rs.files, canvasEl ? { turtleTarget: canvasEl, animate: Boolean(rs.turtleAnimate) } : {}, seq).then(function (res) {
     if (seq !== ojRunSeq) return;
     ojRunning = false;
+    if (missingBlanks && missingBlanks.length) {
+      res.missingBlanks = missingBlanks;
+      res.error = res.error.replace(/\b__cx_unfilled_blank_(\d+)__\b/g, '第 $1 空（未填写）');
+    }
     rs.lastRun = res;
     setOjButtonsBusy(false);
     renderOjOutput(q, rs);
@@ -3738,15 +3761,15 @@ function renderProgCodeStage(q) {
   var actBar = document.createElement('div');
     actBar.className = 'oj-action-bar';
   function runCurrentCode() {
-    var code = fillEditor ? fillEditor.code() : undefined;
-    if (code !== null) runSelfTest(judgeQuestion, runSolution, code, rs);
+    var assembly = fillEditor && fillEditor.assembly(false);
+    runSelfTest(judgeQuestion, runSolution, assembly ? assembly.code : undefined, rs, assembly && assembly.missing);
   }
 
   function submitCurrentCode() {
-    var code = fillEditor ? fillEditor.code() : undefined;
-    if (code === null) return;
+    var assembly = fillEditor ? fillEditor.assembly(true) : undefined;
+    if (assembly === null) return;
     if (fillEditor) fillEditor.submit();
-    submitJudge(judgeQuestion, runSolution, code, rs);
+    submitJudge(judgeQuestion, runSolution, assembly && assembly.code, rs);
   }
 
   if (q.judgeType === 'turtle') {
