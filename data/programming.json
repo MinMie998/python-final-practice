@@ -701,22 +701,17 @@
       "fill": {
         "parts": [
           "sum = 2\nfor x in range(3,101,2):\n    flag = 1\n",
-          "\n",
           "\nprint(sum)"
         ],
         "slots": [
           {
-            "answer": "for i in range(2,int(x**0.5)+1):\n    if x%i==0:\n        flag = 0\n        break",
-            "explanation": "合数一定能在不超过平方根的范围内找到因子。发现整除便清除标记并停止试除。",
-            "indent": "    "
-          },
-          {
-            "answer": "if flag:\n    sum += x",
-            "explanation": "只把标记仍为真的数加入总和。2 已单独加入，循环只检查更大的奇数。",
+            "answer": "for i in range(2,int(x**0.5)+1):\n    if x%i==0:\n        flag = 0\n        break\nif flag:\n    sum += x",
+            "explanation": "先从 2 试除到 x 的平方根。找到因子就把 flag 置 0，退出内层循环。if flag 与 for i 对齐，确保试除结束后只把素数加一次。最终输出 1060。",
             "indent": "    "
           }
         ],
-        "prompt": "输出 100 以内所有质数之和。已把 2 计入总和，补齐对其他候选数的筛选逻辑。"
+        "prompt": "求 100 以内所有素数的和。2 已计入总和。请在同一个空里先试除，找到因子就把 flag 置 0 并退出内层循环。试除结束后，若 flag 仍为 1，就把 x 加到 sum 中。",
+        "revision": 2
       }
     },
     {

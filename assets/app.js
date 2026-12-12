@@ -92,7 +92,7 @@ function ensureProgData() {
     var inline = $('prog-bank');
     var request = inline ? Promise.resolve().then(function () {
       return JSON.parse(inline.textContent);
-    }) : fetch('data/programming.json?v=mock-fill').then(function (response) {
+    }) : fetch('data/programming.json?v=prime-single').then(function (response) {
       if (!response.ok) throw new Error('题库加载失败');
       return response.json();
     });
@@ -237,6 +237,7 @@ function isValidProgSession(p) {
     backupAllProgIds.forEach(function (id) {
       var entry = data.progErrors && data.progErrors[id];
       if (entry && Array.isArray(entry.slots) && entry.slots.every(Number.isInteger)) {
+        if (id === 'p2-6' && entry.slots.length) entry.slots = [0];
         state.progErrors[id] = entry;
       }
     });
@@ -3009,6 +3010,16 @@ function fillFromMockTemplate(starterCode, referenceSlots) {
 function getFillDraft(q) {
   var draft = state.progFillDrafts[q.id];
   var revision = q.fill.revision || 1;
+  if (q.id === 'p2-6' && draft && draft.values.length === 2) {
+    // 原先两个多行空独立处理外层缩进，合并时仍分别去掉公共缩进。
+    var blocks = draft.values.map(function (value) {
+      return assembleFillCode({ parts: ['', ''], slots: [{ indent: '' }] }, [value]);
+    });
+    draft.values = [blocks.join('\n').trimEnd()];
+    draft.revision = revision;
+    draft.submitted = false;
+    scheduleDraftSave();
+  }
   if (!draft || draft.revision !== revision || draft.values.length !== q.fill.slots.length) {
     var previous = draft ? draft.values : [];
     draft = {
@@ -3099,7 +3110,7 @@ function renderFillEditor(q, stage, rs) {
       var block = hasOwn(slot, 'indent');
       var editor = document.createElement(block ? 'textarea' : 'input');
       editor.className = 'fill-input' + (block ? ' fill-block' : '');
-      if (block) editor.rows = 4;
+      if (block) editor.rows = q.id === 'p2-6' ? 7 : 4;
       else editor.type = 'text';
       editor.placeholder = '第 ' + (index + 1) + ' 空' + (block ? ' · 可写多行' : '');
       editor.setAttribute('aria-label', editor.placeholder);
