@@ -136,6 +136,7 @@ var state = {
   progActive: null,
   progMastered: [],
   progReview: [],
+  progErrors: {},
   progStars: [],
   mockPassed: [],
   progDrafts: {},
@@ -233,6 +234,12 @@ function isValidProgSession(p) {
         }
       }
     }
+    backupAllProgIds.forEach(function (id) {
+      var entry = data.progErrors && data.progErrors[id];
+      if (entry && Array.isArray(entry.slots) && entry.slots.every(Number.isInteger)) {
+        state.progErrors[id] = entry;
+      }
+    });
     if (data.progFillDrafts && typeof data.progFillDrafts === 'object') {
       backupAllProgIds.forEach(function (id) {
         var draft = data.progFillDrafts[id];
@@ -1195,6 +1202,7 @@ function openSettingsModal() {
       state.progActive = null;
       state.progMastered = [];
       state.progReview = [];
+      state.progErrors = {};
       state.progStars = [];
       state.mockPassed = [];
       state.progDrafts = {};
@@ -1241,7 +1249,10 @@ function openSettingsModal() {
         if (Array.isArray(parsed.progMastered)) state.progMastered = parsed.progMastered.filter(function (id) { return contains(backupProgIds, id); });
         if (Array.isArray(parsed.progReview)) state.progReview = parsed.progReview.filter(function (id) { return contains(backupProgIds, id); });
         if (Array.isArray(parsed.progStars)) state.progStars = parsed.progStars.filter(function (id) { return contains(backupProgIds, id); });
-        if (Array.isArray(parsed.mockPassed)) state.mockPassed = parsed.mockPassed.filter(function (id) { return contains(backupMockIds, id); });
+        if (Array.isArray(parsed.mockPassed)) {
+          state.mockPassed = parsed.mockPassed.filter(function (id) { return contains(backupMockIds, id); });
+          state.mockPassed.forEach(function (id) { delete state.progErrors[id]; });
+        }
         if (parsed.progDrafts && typeof parsed.progDrafts === 'object') {
           var nextDrafts = {};
           for (var dk in parsed.progDrafts) {
@@ -1288,6 +1299,7 @@ function openSettingsModal() {
       var snapshot = progressSnapshot();
       delete snapshot.progDrafts;
       delete snapshot.progFillDrafts;
+      delete snapshot.progErrors;
       var json = JSON.stringify(snapshot);
       copyBtn.disabled = true;
       compatibleBtn.hidden = true;
@@ -1868,7 +1880,20 @@ function calcMockScore() {
     var mq = mockById[state.mockPassed[i]];
     if (mq) total += (mq.score || 0);
   }
-  return total;
+  mockExam.questions.forEach(function (q) {
+    if (!contains(state.mockPassed, q.id)) total += partialScore(q);
+  });
+  return roundedScore(total);
+}
+
+function roundedScore(value) {
+  return Math.round(value * 100) / 100;
+}
+
+function partialScore(q) {
+  var entry = state.progErrors[q.id];
+  if (!entry || !entry.slots.length) return 0;
+  return q.score * Math.max(0, 1 - entry.slots.length / q.fill.slots.length);
 }
 
 function startMockSession(startIdx) {
@@ -1886,6 +1911,7 @@ function startMockSession(startIdx) {
 }
 
 function renderMockHome() {
+  renderProgrammingErrors("mock-sections-wrap", true);
   if (!mockExam) return;
   var score = calcMockScore();
   var maxScore = mockExam.totalScore || 60;
@@ -1938,6 +1964,10 @@ function renderMockHome() {
         pill.textContent = passed ? ('✓ 已得分 +' + mq.score + '分') : (mq.score + ' 分');
         var stTxt = document.createElement('span');
         stTxt.textContent = passed ? '已通过' : hasFill ? '填空已保存' : hasDraft ? '已保存代码草稿' : '未作答';
+        if (!passed && state.progErrors[qid]) {
+          pill.textContent = roundedScore(partialScore(mq)) + ' / ' + mq.score + ' 分';
+          stTxt.textContent = '待重练';
+        }
         sub.appendChild(pill);
         sub.appendChild(stTxt);
 
@@ -2716,7 +2746,67 @@ function renderBrowse() {
 }
 
 /* ========= 频道 2：编程题 ========= */
+function retryWrongSlots(q) {
+  var draft = getFillDraft(q);
+  if (draft.submitted) {
+    state.progErrors[q.id].slots.forEach(function (index) {
+      if (index >= 0 && index < draft.values.length) draft.values[index] = '';
+    });
+    draft.submitted = false;
+  }
+  delete progRunState[q.id + ':fill'];
+  save();
+}
+
+function renderProgrammingErrors(anchor, mockOnly) {
+  var book = $(anchor + '-errors');
+  if (!book) {
+    book = document.createElement('details');
+    book.id = anchor + '-errors';
+    book.className = 'oj-io-drawer prog-errors';
+    $(anchor).before(book);
+  }
+  var ids = Object.keys(state.progErrors).filter(function (id) {
+    return allProgById[id] && (!mockOnly || mockById[id]);
+  });
+  var summary = document.createElement('summary');
+  summary.textContent = '编程错题本 · ' + ids.length + ' 题';
+  setChildren(book, [summary]);
+  if (!ids.length) {
+    var empty = document.createElement('p');
+    empty.textContent = '提交后自动收录错题，答对后自动移出。';
+    book.appendChild(empty);
+  }
+  ids.forEach(function (id) {
+    var q = allProgById[id];
+    var error = state.progErrors[id];
+    var row = document.createElement('div');
+    row.className = 'error-row';
+    var label = document.createElement('span');
+    label.textContent = (q.isMock ? '模拟卷 · ' : '') + q.title + (error.slots.length
+      ? ' · 第 ' + error.slots.map(function (i) { return i + 1; }).join('、') + ' 空' : ' · 完整代码');
+    row.appendChild(label);
+    var retry = makeButton(error.slots.length ? '重练错空' : '修改代码', 'btn soft sm', '', '');
+    retry.onclick = function () {
+      if (error.slots.length) retryWrongSlots(q);
+      else progSolIndex[id] = error.solution || 0;
+      startProgSession('编程错题本', [id]);
+      if (!error.slots.length) document.querySelector('[data-pmode="run"]').click();
+      else focusWrongSlot(q);
+    };
+    row.appendChild(retry);
+    book.appendChild(row);
+  });
+}
+
+function focusWrongSlot(q) {
+  var inputs = document.querySelectorAll('.fill-input');
+  var first = inputs[state.progErrors[q.id].slots[0]];
+  if (first) first.focus();
+}
+
 function renderProgHome() {
+  renderProgrammingErrors('prog-topics-grid', false);
   var mastered = state.progMastered.length;
   var circ = 2 * Math.PI * 35;
   $('prog-hero-solved').textContent = String(mastered);
@@ -3497,33 +3587,43 @@ function parseReferenceCode(source) {
   return { tree: Sk.astFromParse(parsed.cst, 'practice.py', parsed.flags), lines: lines };
 }
 
-function firstCodeDifference(actual, expected, mine, model) {
-  if (actual === expected) return null;
+function collectCodeDifferences(actual, expected, mine, model, changes) {
+  if (actual === expected) return;
   if (actual && actual.lineno) mine = actual;
   if (expected && expected.lineno) model = expected;
   var mismatch = { mine: mine, model: model };
-  if (actual == null || expected == null || typeof actual !== typeof expected) return mismatch;
+  if (actual == null || expected == null || typeof actual !== typeof expected) return changes.push(mismatch);
   if (Array.isArray(actual)) {
-    if (!Array.isArray(expected)) return mismatch;
-    for (var i = 0; i < Math.max(actual.length, expected.length); i++) {
-      var diff = firstCodeDifference(actual[i], expected[i], mine, model);
-      if (diff) return diff;
+    if (!Array.isArray(expected)) return changes.push(mismatch);
+    // 增删一条语句时，先对齐尾部相同的语句，避免后面每行都标红。
+    var left = actual.length;
+    var right = expected.length;
+    while (left !== right && left && right) {
+      var tail = [];
+      collectCodeDifferences(actual[left - 1], expected[right - 1], null, null, tail);
+      if (tail.length) break;
+      left--;
+      right--;
     }
-    return null;
+    for (var i = 0; i < Math.max(left, right); i++) {
+      collectCodeDifferences(i < left ? actual[i] : undefined, i < right ? expected[i] : undefined,
+        i < left ? mine : null, i < right ? model : null, changes);
+    }
+    return;
   }
   // 运算符在 Skulpt 里是构造函数。字面量同时比较 Python 类型和值。
-  if (typeof actual !== 'object') return mismatch;
+  if (typeof actual !== 'object') return changes.push(mismatch);
   if (actual.tp$name || expected.tp$name) {
-    if (actual.tp$name !== expected.tp$name) return mismatch;
-    return actual.$r().v === expected.$r().v ? null : mismatch;
+    if (actual.tp$name !== expected.tp$name) return changes.push(mismatch);
+    if (actual.$r().v !== expected.$r().v) changes.push(mismatch);
+    return;
   }
-  if (!actual._fields || actual._astname !== expected._astname) return mismatch;
+  if (!actual._fields || actual._astname !== expected._astname) return changes.push(mismatch);
   for (var k = 0; k < actual._fields.length; k += 2) {
     var name = actual._fields[k];
-    var change = firstCodeDifference(actual[name], expected[name], mine, model);
-    if (change) return change;
+    collectCodeDifferences(actual[name], expected[name], mine, model, changes);
   }
-  return null;
+  return;
 }
 
 function compareReferenceCode(code, reference) {
@@ -3534,19 +3634,38 @@ function compareReferenceCode(code, reference) {
     actual = parseReferenceCode(code);
   } catch (error) {
     if (!error.traceback) throw error;
-    return { error: '请检查语法和缩进 · ' + String(error) };
+    var number = error.traceback[0] && error.traceback[0].lineno;
+    return { error: '请检查语法和缩进 · ' + String(error), rows: [{
+      line: number, actual: code.split('\n')[number - 1], expected: expected.lines[number - 1], refLine: number
+    }] };
   }
-  var diff = firstCodeDifference(actual.tree, expected.tree);
-  if (!diff) return null;
-  var line = diff.mine && diff.mine.lineno;
-  var refLine = diff.model && diff.model.lineno;
-  return {
-    line: line, refLine: refLine,
-    expected: expected.lines[refLine - 1], actual: actual.lines[line - 1]
-  };
+  var changes = [];
+  collectCodeDifferences(actual.tree, expected.tree, null, null, changes);
+  if (!changes.length) return null;
+  var seen = new Set();
+  var rows = [];
+  changes.forEach(function (diff) {
+    var line = diff.mine && diff.mine.lineno;
+    var refLine = diff.model && diff.model.lineno;
+    var key = line + '/' + refLine;
+    if (seen.has(key)) return;
+    seen.add(key);
+    rows.push({ line: line, refLine: refLine, expected: expected.lines[refLine - 1], actual: actual.lines[line - 1] });
+  });
+  return { rows: rows };
 }
 
-function submitReferenceCheck(q, code, reference, rs) {
+function gradeSlots(q, reference) {
+  var answers = q.fill.slots.map(function (slot) { return slot.answer; });
+  var values = getFillDraft(q).values;
+  return values.map(function (value, index) {
+    var trial = answers.slice();
+    trial[index] = value;
+    return compareReferenceCode(assembleFillCode(q.fill, trial), reference);
+  });
+}
+
+function submitReferenceCheck(q, code, reference, rs, fillEditor) {
   flushDraftSave();
   if (!code.trim()) {
     showToast('请先粘贴或编写完整代码');
@@ -3560,7 +3679,7 @@ function submitReferenceCheck(q, code, reference, rs) {
       if (seq !== ojRunSeq) return;
       ojRunning = false;
       setOjButtonsBusy(false);
-      submitReferenceCheck(q, code, reference, rs);
+      submitReferenceCheck(q, code, reference, rs, fillEditor);
     }, function () {
       if (seq !== ojRunSeq) return;
       cancelOjPending();
@@ -3570,20 +3689,68 @@ function submitReferenceCheck(q, code, reference, rs) {
   }
   var difference;
   try {
-    difference = compareReferenceCode(code, reference);
+    var marks = fillEditor ? gradeSlots(q, reference) : null;
+    difference = marks ? null : compareReferenceCode(code, reference);
   } catch (error) {
     console.error(error);
     showToast('解析器无法完成比对，本次未计分');
     return;
   }
-  var passed = !difference;
-  rs.judgeReport = { sourceCheck: true, passedAll: passed, points: q.isMock ? q.score : 1, difference: difference };
-  if (q.isMock) {
-    state.mockPassed = setMembership(state.mockPassed, q.id, passed);
-    save();
-    updateProgHeaderAndNav();
+  var wrong = [];
+  if (marks) {
+    marks.forEach(function (change, index) { if (change) wrong.push(index); });
+    fillEditor.submit();
   }
+  var passed = !difference && !wrong.length;
+  var points = q.isMock ? q.score : marks ? marks.length : 1;
+  var earned = marks ? roundedScore(points * (marks.length - wrong.length) / marks.length) : passed ? points : 0;
+  rs.judgeReport = { sourceCheck: true, passedAll: passed, points: points, earned: earned,
+    difference: difference, marks: marks };
+  var other = progRunState[q.id + (fillEditor ? '' : ':fill')];
+  if (other) other.judgeReport = null;
+  if (passed) {
+    delete state.progErrors[q.id];
+  } else {
+    state.progErrors[q.id] = { slots: wrong, solution: progSolIndex[q.id] || 0 };
+    state.progMastered = setMembership(state.progMastered, q.id, false);
+  }
+  if (q.isMock) state.mockPassed = setMembership(state.mockPassed, q.id, passed);
+  save();
+  updateProgHeaderAndNav();
   renderOjJudge(q, rs);
+}
+
+function appendCodeChanges(parent, change) {
+  if (change.error) {
+    var error = document.createElement('p');
+    error.textContent = change.error;
+    parent.appendChild(error);
+  }
+  change.rows.forEach(function (row) {
+    var pair = document.createElement('div');
+    pair.className = 'source-pair';
+    var mine = row.actual || '';
+    var model = row.expected || '';
+    var start = 0;
+    var end = 0;
+    while (start < mine.length && mine[start] === model[start]) start++;
+    while (end < Math.min(mine.length, model.length) - start &&
+      mine[mine.length - 1 - end] === model[model.length - 1 - end]) end++;
+    function side(title, line, text) {
+      var box = document.createElement('div');
+      var label = document.createElement('strong');
+      label.textContent = title + (line ? ' · 第 ' + line + ' 行' : '');
+      var pre = document.createElement('pre');
+      var mark = document.createElement('mark');
+      mark.textContent = !line ? '（无对应语句）' : text.slice(start, text.length - end) || '▏';
+      pre.append(text.slice(0, start), mark, text.slice(text.length - end));
+      box.append(label, pre);
+      pair.appendChild(box);
+    }
+    side('我的代码', row.line, mine);
+    side('参考代码', row.refLine, model);
+    parent.appendChild(pair);
+  });
 }
 
 function renderOjJudge(q, rs) {
@@ -3602,8 +3769,9 @@ function renderOjJudge(q, rs) {
   verdict.className = 'oj-judge-verdict';
   if (rep.sourceCheck) {
     verdict.setAttribute('role', 'status');
-    verdict.textContent = (rep.passedAll ? '与参考代码一致' : '与参考代码不一致')
-      + ' · ' + (rep.passedAll ? rep.points : 0) + ' / ' + rep.points + ' 分';
+    var title = rep.marks ? '答对 ' + rep.marks.filter(function (change) { return !change; }).length + ' / ' + rep.marks.length + ' 空'
+      : rep.passedAll ? '与参考代码一致' : '与参考代码不一致';
+    verdict.textContent = title + ' · ' + rep.earned + ' / ' + rep.points + ' 分';
   } else {
     verdict.textContent = rep.passedAll
       ? ('AC · 全部 ' + rep.cases.length + ' 个测试点通过')
@@ -3611,7 +3779,7 @@ function renderOjJudge(q, rs) {
   }
   head.appendChild(verdict);
 
-  if (rep.passedAll && !q.isMock) {
+  if (rep.passedAll && rep.sourceCheck && !q.isMock) {
     var mastered = contains(state.progMastered, q.id);
     var mBtn = makeButton(mastered ? '✓ 已标记掌握' : '✓ 一键标记已掌握', 'btn sm ' + (mastered ? 'soft' : 'green'), '', '');
     mBtn.addEventListener('click', function () {
@@ -3628,23 +3796,33 @@ function renderOjJudge(q, rs) {
   var list = document.createElement('div');
   list.className = 'oj-case-list';
   if (rep.sourceCheck) {
-    var mismatch = rep.difference;
-    if (mismatch) {
-      var detail = document.createElement('div');
-      detail.className = 'oj-case-card';
-      var location = document.createElement('div');
-      location.className = 'oj-case-top';
-      location.textContent = mismatch.error || '首处语句或层级差异';
-      detail.appendChild(location);
-      if (!mismatch.error) {
-        appendJudgeDiff(detail, [
-          ['参考代码' + (mismatch.refLine ? ' · 第 ' + mismatch.refLine + ' 行' : ''), mismatch.expected || '（无对应语句）'],
-          ['我的代码' + (mismatch.line ? ' · 第 ' + mismatch.line + ' 行' : ''), mismatch.actual || '（无对应语句）']
-        ]);
+    if (rep.marks) {
+      rep.marks.forEach(function (change, index) {
+        var item = document.createElement('div');
+        item.className = 'oj-case-card';
+        var label = document.createElement('strong');
+        label.className = change ? 'slot-bad' : 'slot-ok';
+        label.textContent = '第 ' + (index + 1) + ' 空 · ' + (change ? '✗ 错误' : '✓ 正确')
+          + ' · ' + (change ? 0 : roundedScore(rep.points / rep.marks.length)) + ' 分';
+        item.appendChild(label);
+        if (change) appendCodeChanges(item, change);
+        list.appendChild(item);
+      });
+      var entry = state.progErrors[q.id];
+      if (!rep.passedAll && entry && entry.slots.length) {
+        var retry = makeButton('只重练错空', 'btn soft sm', '', '');
+        retry.id = 'retry-slots';
+        retry.onclick = function () {
+          retryWrongSlots(q);
+          renderProgCodeStage(q);
+          focusWrongSlot(q);
+        };
+        head.appendChild(retry);
       }
-      list.appendChild(detail);
-      panel.appendChild(list);
+    } else if (rep.difference) {
+      appendCodeChanges(list, rep.difference);
     }
+    if (list.childNodes.length) panel.appendChild(list);
     mount.appendChild(panel);
     return;
   }
@@ -3677,7 +3855,7 @@ function renderOjJudge(q, rs) {
 }
 
 function setOjButtonsBusy(busy) {
-  var ids = ['oj-run-btn', 'oj-submit-btn', 'oj-clear-canvas-btn'];
+  var ids = ['oj-run-btn', 'oj-submit-btn', 'oj-tests-btn', 'oj-clear-canvas-btn'];
   for (var i = 0; i < ids.length; i++) {
     var b = $(ids[i]);
     if (b) b.disabled = busy;
@@ -3734,7 +3912,7 @@ function renderProgNav(p) {
     var qid = p.ids[i];
     var mq = allProgById[qid];
     var isM = isMockPaper ? contains(state.mockPassed, qid) : contains(state.progMastered, qid);
-    var isR = !isMockPaper && contains(state.progReview, qid);
+    var isR = state.progErrors[qid] || (!isMockPaper && contains(state.progReview, qid));
     var cls = 'nav-item' + (isR ? ' incorrect' : isM ? ' right' : '');
     var label = (isMockPaper && mq && mq.codeId) ? mq.codeId : String(i + 1);
     var el = makeButton(label, cls, 'index', i);
@@ -3868,7 +4046,6 @@ function renderProgCodeStage(q) {
   if (sIdx >= q.solutions.length) sIdx = 0;
   var sol = q.solutions[sIdx];
   var fillMode = progPracticeMode === 'blanks';
-  var checkSource = !fillMode || q.isMock || q.judgeType === 'turtle';
   var referenceCode = sol.code;
   if (sIdx === 0 && q.fill && !q.isMock && q.judgeType !== 'turtle') referenceCode = buildFillReference(q);
 
@@ -4127,24 +4304,29 @@ function renderProgCodeStage(q) {
   function submitCurrentCode() {
     var assembly = fillEditor ? fillEditor.assembly(true) : undefined;
     if (assembly === null) return;
-    if (fillEditor) fillEditor.submit();
-    if (checkSource) {
-      submitReferenceCheck(q, fillEditor ? assembly.code : ta.value, fillEditor ? buildFillReference(q) : referenceCode, rs);
-    } else {
-      submitJudge(judgeQuestion, assembly.code, rs);
-    }
+    submitReferenceCheck(q, fillEditor ? assembly.code : ta.value,
+      fillEditor ? buildFillReference(q) : referenceCode, rs, fillEditor);
   }
 
   var isTurtle = q.judgeType === 'turtle';
-  var subBtn = makeButton(fillEditor ? '提交并看解析' : '提交比对', 'btn ' + (checkSource ? 'primary' : 'green'), '', '');
+  var subBtn = makeButton(fillEditor ? '提交并看解析' : '提交比对', 'btn primary', '', '');
   subBtn.id = 'oj-submit-btn';
   subBtn.addEventListener('click', submitCurrentCode);
   actBar.appendChild(subBtn);
 
-  var runBtn = makeButton(isTurtle ? '▶ 运行绘图' : '▶ 运行自测', 'btn' + (checkSource ? '' : ' primary'), '', '');
+  var runBtn = makeButton(isTurtle ? '▶ 运行绘图' : '▶ 运行自测', 'btn', '', '');
   runBtn.id = 'oj-run-btn';
   runBtn.addEventListener('click', runCurrentCode);
   actBar.appendChild(runBtn);
+  if (fillEditor && !isTurtle && judgeQuestion.tests && judgeQuestion.tests.length) {
+    var testsBtn = makeButton('测试输出', 'btn', '', '');
+    testsBtn.id = 'oj-tests-btn';
+    testsBtn.onclick = function () {
+      var assembly = fillEditor.assembly(true);
+      if (assembly) submitJudge(judgeQuestion, assembly.code, rs);
+    };
+    actBar.appendChild(testsBtn);
+  }
 
   if (isTurtle) {
     var clrCanvasBtn = makeButton('清空画布', 'btn', '', '');
@@ -4164,12 +4346,9 @@ function renderProgCodeStage(q) {
   judgeMount.id = 'oj-judge-mount';
   stage.appendChild(judgeMount);
 
-  var noteText = '';
-  if (checkSource && fillEditor) {
-    noteText = '按补全后的语句和代码层级计分，忽略注释和排版差异。';
-  } else if (!checkSource && judgeQuestion.judgeNote) {
-    noteText = judgeQuestion.judgeNote;
-  }
+  var noteText = fillEditor ? (q.isMock ? '本题 ' + q.score + ' 分，各空均分。' : '每空 1 分。')
+    + '逐空比对语句，忽略注释和排版。自测仅用于调试。' : '';
+  if (judgeQuestion.checkFile) noteText += ' 浏览器使用精简语料，写入 ' + judgeQuestion.checkFile + '。';
   if (noteText) {
     var infoNote = document.createElement('div');
     infoNote.className = 'oj-action-note';
