@@ -1747,3 +1747,24 @@ body.mcq-study .study-status{
   .error-row button,#retry-slots{min-height:44px}
   .oj-case-list{padding:8px}
 }
+
+.fill-inline{
+  display:inline-grid;
+  vertical-align:top;
+  grid-template-columns:minmax(0,1fr);
+  min-width:min(var(--preferred),max(9ch,calc(100% - var(--fixed))));
+  max-width:max(9ch,calc(100% - var(--fixed)));
+}
+.fill-inline::after,.fill-inline .fill-input{
+  grid-area:1/1;
+  min-width:0;
+  box-sizing:border-box;
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+  word-break:break-all;
+  font:inherit;
+  padding:4px 7px;
+}
+.fill-inline::after{content:attr(data-value) ' ';visibility:hidden;border:1px solid transparent}
+.fill-inline .fill-input{width:100%;height:100%;resize:none;overflow:hidden}
+@media(max-width:640px){.fill-inline{font-size:16px}}

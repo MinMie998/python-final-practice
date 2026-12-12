@@ -3129,17 +3129,36 @@ function renderFillEditor(q, stage, rs) {
   for (var i = 0; i < fill.slots.length; i++) {
     (function (index, slot) {
       var block = hasOwn(slot, 'indent');
-      var editor = document.createElement(block ? 'textarea' : 'input');
+      var editor = document.createElement('textarea');
       editor.className = 'fill-input' + (block ? ' fill-block' : '');
       if (block) editor.rows = Math.max(4, Math.min(8, slot.answer.split('\n').length + 1));
-      else editor.type = 'text';
+      else {
+        editor.rows = 1;
+        var inline = document.createElement('span');
+        inline.className = 'fill-inline';
+        var prefix = fill.parts[index].split('\n').pop();
+        var suffix = fill.parts[index + 1].split('\n')[0];
+        inline.style.setProperty('--fixed', (prefix.length + suffix.length + 1) + 'ch');
+        // 中文通常接近两个等宽字符，给格式化输出预留完整一行。
+        var columns = slot.answer.replace(/[^\x00-\x7f]/g, 'xx').length;
+        inline.style.setProperty('--preferred', Math.max(18, columns + 5) + 'ch');
+        inline.appendChild(editor);
+        editor.addEventListener('keydown', function (event) {
+          if (event.key === 'Enter' && !event.isComposing) event.preventDefault();
+        });
+      }
       editor.placeholder = '第 ' + (index + 1) + ' 空' + (block ? ' · 可写多行' : '');
       editor.setAttribute('aria-label', editor.placeholder);
       editor.setAttribute('autocomplete', 'off');
       editor.setAttribute('autocapitalize', 'off');
       editor.setAttribute('spellcheck', 'false');
       editor.value = draft.values[index];
+      if (!block) inline.dataset.value = editor.value;
       editor.addEventListener('input', function () {
+        if (!block) {
+          if (editor.value.includes('\n')) editor.value = editor.value.replace(/\n/g, '');
+          inline.dataset.value = editor.value;
+        }
         draft.values[index] = editor.value;
         draft.submitted = false;
         explanations.hidden = true;
@@ -3168,7 +3187,7 @@ function renderFillEditor(q, stage, rs) {
           }
         });
       }
-      codeEl.appendChild(editor);
+      codeEl.appendChild(block ? editor : inline);
       appendHighlightedText(codeEl, fill.parts[index + 1]);
 
       var item = document.createElement('div');
