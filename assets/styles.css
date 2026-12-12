@@ -1778,3 +1778,10 @@ body.mcq-study .study-status{
 .output-spec{margin:12px 0 6px;border-top:1px solid var(--line);padding-top:8px}
 .output-spec strong{display:block;margin:4px 0;font-size:14px}
 .output-spec code{display:block;padding:8px 10px;background:var(--surface);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;font:15px/1.6 Consolas,monospace}
+
+.output-spec{font-size:14px;line-height:1.65;white-space:normal}
+.io-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 16px}
+.io-examples{margin-top:6px}
+.output-spec code{max-height:11em;overflow:auto;font-size:14px}
+.output-spec canvas{display:block;background:white;width:min(100%,190px);height:auto;border-radius:8px}
+@media(max-width:640px){.io-columns{grid-template-columns:minmax(0,1fr)}}

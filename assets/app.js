@@ -92,7 +92,7 @@ function ensureProgData() {
     var inline = $('prog-bank');
     var request = inline ? Promise.resolve().then(function () {
       return JSON.parse(inline.textContent);
-    }) : fetch('data/programming.json?v=output-pair').then(function (response) {
+    }) : fetch('data/programming.json?v=io-examples').then(function (response) {
       if (!response.ok) throw new Error('题库加载失败');
       return response.json();
     });
@@ -3356,7 +3356,8 @@ function getProgRunState(q, sol, fillMode) {
   var key = q.id + (fillMode ? ':fill' : '');
   if (!hasOwn(progRunState, key)) {
     var tests = (sol && sol.tests) ? sol.tests : (q.tests || []);
-    var defStdin = (tests.length && tests[0].input) ? tests[0].input : '';
+    var example = tests[q.io.sampleIndex || 0];
+    var defStdin = example ? example.input || '' : '';
     progRunState[key] = {
       stdin: defStdin,
       files: cloneObj(q.files || {}),
@@ -4113,30 +4114,120 @@ function getProgExercise(q) {
   return exercise;
 }
 
+function drawingExample(q) {
+  var canvas = document.createElement('canvas');
+  canvas.width = 500;
+  canvas.height = q.id === 'p1-7' ? 260 : 500;
+  canvas.setAttribute('role', 'img');
+  canvas.setAttribute('aria-label', q.io.output);
+  var ctx = canvas.getContext('2d');
+  ctx.translate(250, 250);
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = '#17243d';
+  if (q.id === 'p1-7') {
+    ctx.lineWidth = 20;
+    ['red','orange','yellow','green','cyan','blue','purple'].forEach(function (color, i) {
+      ctx.beginPath();
+      ctx.strokeStyle = color;
+      ctx.arc(0, 0, 100 + 20 * i, Math.PI, Math.PI * 2);
+      ctx.stroke();
+    });
+  } else if (q.id === 'p1-6') {
+    for (var blade = 0; blade < 4; blade++) {
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, 205, 0, Math.PI / 4);
+      ctx.closePath();
+      ctx.rotate(Math.PI / 2);
+    }
+    ctx.stroke();
+  } else {
+    var shape = { 'p1-1':[4,1], 'p1-2':[8,1], 'p1-3':[6,1], 'p1-4':[8,3], 'p1-5':[9,2], 'm-d14':[4,1] }[q.id];
+    var angle = 2 * Math.PI * shape[1] / shape[0];
+    for (var i = 0; i < shape[0]; i++) {
+      var theta = Math.PI / 2 + angle / 2 - angle * i;
+      ctx.lineTo(212 * Math.cos(theta), 212 * Math.sin(theta));
+    }
+    ctx.closePath();
+    ctx.stroke();
+    if (q.id === 'm-d14') {
+      ctx.beginPath();
+      ctx.arc(0, 0, 212, 0, 2 * Math.PI);
+      ctx.stroke();
+    }
+  }
+  return canvas;
+}
+
+function renderProgramPrompt(q, solution, fillMode) {
+  var prompt = $('prog-prompt');
+  var io = q.io;
+  var alternate = solution && solution.tests && io.alternative;
+  var text = q.prompt;
+  if (q.id === 'p2-8' || q.id === 'm-d21') {
+    text = allProgById['p2-8'].prompt;
+    if (fillMode) text += q.isMock ? '第 3 空填写 print 括号内的完整表达式。'
+      : '第 3 空填写含花括号的格式占位符，第 4 空填写要输出的变量。';
+  }
+  if (alternate) text = '输入圆盘数量 n，用递归函数将 n 个圆盘从 A 柱借助 C 柱移到 B 柱，输出带步号的移动过程。';
+  if (q.checkFile === 'juanD31.txt') {
+    text = '用 jieba.lcut() 分词，统计长度至少为 2 的词语，按词频从高到低排序。原卷题图要求并列第一时取 Unicode 顺序最大的词。老师的参考代码同频时按升序排列并取第一个，网页按参考代码评分。';
+  }
+  if (q.id === 'p5-1') text = text.split('输出示例为')[0];
+  prompt.textContent = text;
+  var spec = document.createElement('div');
+  spec.className = 'output-spec';
+  prompt.appendChild(spec);
+  function section(parent, title, content) {
+    var box = document.createElement('div');
+    var label = document.createElement('strong');
+    label.textContent = title;
+    box.append(label, content);
+    parent.appendChild(box);
+  }
+  function sample(parent, title, value) {
+    var code = document.createElement('code');
+    code.textContent = value;
+    section(parent, title, code);
+  }
+  var formats = document.createElement('div');
+  formats.className = 'io-columns';
+  spec.appendChild(formats);
+  section(formats, '输入格式', io.input);
+  section(formats, '输出格式', alternate || io.output);
+  if (q.judgeType === 'turtle') {
+    section(spec, '绘图示例（按比例缩放）', drawingExample(q));
+    return;
+  }
+  var tests = (solution && solution.tests) || q.tests;
+  var test = tests[io.sampleIndex || 0];
+  var files = test.files || q.files;
+  var original = q.isMock && !files;
+  if (q.checkFile === 'juanD31.txt') {
+    sample(spec, '原卷控制台输出 · 完整文本', '史达琳');
+    sample(spec, '原卷 juanD31.txt · 前五行', "史达琳                   701\n什么                    528\n没有                    486\n他们                    435\n我们                    411");
+  }
+  var examples = document.createElement('div');
+  examples.className = 'io-examples';
+  if (test.input) examples.classList.add('io-columns');
+  spec.appendChild(examples);
+  if (files) {
+    Object.keys(files).forEach(function (name) {
+      sample(examples, '样例输入文件 · ' + name, files[name]);
+    });
+  } else if (test.input) {
+    sample(examples, original ? '原卷输入示例' : '补充输入示例', test.input);
+  }
+  if (q.checkFile) {
+    if (test.expectedStdout !== undefined) sample(examples, '浏览器控制台输出 · 精简文本', test.expectedStdout);
+    sample(examples, '浏览器样例输出文件 · ' + q.checkFile, test.expected);
+  } else {
+    var title = original || q.id === 'p2-8' ? '原卷输出示例' : '补充输出示例';
+    sample(examples, io.example ? '一次运行示例（随机结果可能不同）' : title, io.example || test.expected);
+  }
+}
+
 function renderProgCodeStage(q) {
   var judgeQuestion = getProgExercise(q);
-  var prompt = $('prog-prompt');
-  if (q.id === 'p2-8' || q.id === 'm-d21') {
-    prompt.textContent = q.prompt.split('，按“')[0].replace(/）$/, '）。');
-    var format = document.createElement('div');
-    format.className = 'output-spec';
-    var heading = document.createElement('strong');
-    heading.textContent = '输出格式';
-    var example = document.createElement('strong');
-    example.textContent = '输出示例';
-    var sample = document.createElement('code');
-    sample.textContent = q.tests[0].expected;
-    format.append(heading, '结果保留小数点后三位，英文冒号后留一个半角空格。', example, sample);
-    prompt.appendChild(format);
-    if (progPracticeMode === 'blanks') {
-      var hint = document.createElement('div');
-      hint.textContent = q.isMock ? '第 3 空填写 print 括号内的完整表达式。'
-        : '第 3 空填写含花括号的格式占位符，第 4 空填写要输出的变量。';
-      prompt.appendChild(hint);
-    }
-  } else {
-    prompt.textContent = judgeQuestion.prompt;
-  }
   var stage = $('prog-code-stage');
   setChildren(stage, []);
 
@@ -4144,6 +4235,7 @@ function renderProgCodeStage(q) {
   if (sIdx >= q.solutions.length) sIdx = 0;
   var sol = q.solutions[sIdx];
   var fillMode = progPracticeMode === 'blanks';
+  renderProgramPrompt(judgeQuestion, fillMode ? null : sol, fillMode);
   var referenceCode = sol.code;
   if (sIdx === 0 && q.fill && !q.isMock && q.judgeType !== 'turtle') referenceCode = buildFillReference(q);
 
