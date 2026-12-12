@@ -1774,3 +1774,7 @@ body.mcq-study .study-status{
 @media(max-width:680px){
   .format-practice .format-argument{display:block;margin-top:4px}
 }
+
+.output-spec{margin:12px 0 6px;border-top:1px solid var(--line);padding-top:8px}
+.output-spec strong{display:block;margin:4px 0;font-size:14px}
+.output-spec code{display:block;padding:8px 10px;background:var(--surface);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;font:15px/1.6 Consolas,monospace}

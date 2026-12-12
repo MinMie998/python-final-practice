@@ -4115,9 +4115,28 @@ function getProgExercise(q) {
 
 function renderProgCodeStage(q) {
   var judgeQuestion = getProgExercise(q);
-  $('prog-prompt').textContent = q.id === 'p2-8' && progPracticeMode !== 'blanks'
-    ? q.prompt + '输出示例为“工作日的努力参数是: 0.019”，英文冒号后留一个空格。'
-    : judgeQuestion.prompt;
+  var prompt = $('prog-prompt');
+  if (q.id === 'p2-8' || q.id === 'm-d21') {
+    prompt.textContent = q.prompt.split('，按“')[0].replace(/）$/, '）。');
+    var format = document.createElement('div');
+    format.className = 'output-spec';
+    var heading = document.createElement('strong');
+    heading.textContent = '输出格式';
+    var example = document.createElement('strong');
+    example.textContent = '输出示例';
+    var sample = document.createElement('code');
+    sample.textContent = q.tests[0].expected;
+    format.append(heading, '结果保留小数点后三位，英文冒号后留一个半角空格。', example, sample);
+    prompt.appendChild(format);
+    if (progPracticeMode === 'blanks') {
+      var hint = document.createElement('div');
+      hint.textContent = q.isMock ? '第 3 空填写 print 括号内的完整表达式。'
+        : '第 3 空填写含花括号的格式占位符，第 4 空填写要输出的变量。';
+      prompt.appendChild(hint);
+    }
+  } else {
+    prompt.textContent = judgeQuestion.prompt;
+  }
   var stage = $('prog-code-stage');
   setChildren(stage, []);
 
