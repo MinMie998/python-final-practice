@@ -92,7 +92,7 @@ function ensureProgData() {
     var inline = $('prog-bank');
     var request = inline ? Promise.resolve().then(function () {
       return JSON.parse(inline.textContent);
-    }) : fetch('data/programming.json?v=prime-single').then(function (response) {
+    }) : fetch('data/programming.json?v=merged-slots').then(function (response) {
       if (!response.ok) throw new Error('题库加载失败');
       return response.json();
     });
@@ -237,7 +237,10 @@ function isValidProgSession(p) {
     backupAllProgIds.forEach(function (id) {
       var entry = data.progErrors && data.progErrors[id];
       if (entry && Array.isArray(entry.slots) && entry.slots.every(Number.isInteger)) {
-        if (id === 'p2-6' && entry.slots.length) entry.slots = [0];
+        var mergeIndex = mergedSlotIndex(id);
+        if (mergeIndex >= 0) {
+          entry.slots = Array.from(new Set(entry.slots.map(function (i) { return Math.min(i, mergeIndex); })));
+        }
         state.progErrors[id] = entry;
       }
     });
@@ -3007,15 +3010,33 @@ function fillFromMockTemplate(starterCode, referenceSlots) {
   return { parts: parts, slots: slots };
 }
 
+// 旧题库这几道题的最后两空现共用一个多行输入框。
+function mergedSlotIndex(id) {
+  if (id === 'p5-3') return 1;
+  return ['p2-6', 'p2-7', 'p4-8', 'p4-11'].includes(id) ? 0 : -1;
+}
+
+function mergeOldAnswers(id, first, second) {
+  if (!first.trim() && !second.trim()) return '';
+  function block(value, indent) {
+    return assembleFillCode({ parts: ['', ''], slots: [{ indent: indent }] }, [value]);
+  }
+  switch (id) {
+    case 'p2-7': return 'for i in ' + first + ':\n' + block(second, '    ');
+    case 'p4-8': return 'b = ' + first + '\n' + block(second, '');
+    case 'p4-11': return 'sn = ' + first + '\nprint(' + second + ')';
+    case 'p5-3': return block(first, '') + '\nprint(' + second + ')';
+    default: return [block(first, ''), block(second, '')].join('\n').trimEnd();
+  }
+}
+
 function getFillDraft(q) {
   var draft = state.progFillDrafts[q.id];
   var revision = q.fill.revision || 1;
-  if (q.id === 'p2-6' && draft && draft.values.length === 2) {
-    // 原先两个多行空独立处理外层缩进，合并时仍分别去掉公共缩进。
-    var blocks = draft.values.map(function (value) {
-      return assembleFillCode({ parts: ['', ''], slots: [{ indent: '' }] }, [value]);
-    });
-    draft.values = [blocks.join('\n').trimEnd()];
+  var index = mergedSlotIndex(q.id);
+  if (draft && index >= 0 && draft.values.length === index + 2) {
+    var merged = mergeOldAnswers(q.id, draft.values[index], draft.values[index + 1]);
+    draft.values.splice(index, 2, merged);
     draft.revision = revision;
     draft.submitted = false;
     scheduleDraftSave();
@@ -3110,7 +3131,7 @@ function renderFillEditor(q, stage, rs) {
       var block = hasOwn(slot, 'indent');
       var editor = document.createElement(block ? 'textarea' : 'input');
       editor.className = 'fill-input' + (block ? ' fill-block' : '');
-      if (block) editor.rows = q.id === 'p2-6' ? 7 : 4;
+      if (block) editor.rows = Math.max(4, Math.min(8, slot.answer.split('\n').length + 1));
       else editor.type = 'text';
       editor.placeholder = '第 ' + (index + 1) + ' 空' + (block ? ' · 可写多行' : '');
       editor.setAttribute('aria-label', editor.placeholder);
