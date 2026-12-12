@@ -1585,7 +1585,7 @@ function buildAskAiPrompt() {
     var parts = [
       '请帮我解答下面这道 Python 编程题：',
       '【题目】' + pq.title + (pq.source ? '（' + pq.source + '）' : ''),
-      (progPracticeMode === 'blanks' && pq.fill && pq.fill.prompt) || pq.prompt
+      getProgExercise(pq).prompt
     ];
     var edEl = $('oj-code-editor');
     var draft = edEl ? edEl.value : (hasOwn(state.progDrafts, pq.id) ? state.progDrafts[pq.id] : (pq.starterCode || ''));
@@ -2955,6 +2955,10 @@ function assembleFillCode(fill, values) {
   return code;
 }
 
+function buildFillReference(q) {
+  return assembleFillCode(q.fill, q.fill.slots.map(function (slot) { return slot.answer; }));
+}
+
 function renderFillEditor(q, stage, rs) {
   var fill = q.fill;
   var draft = getFillDraft(q);
@@ -2991,6 +2995,14 @@ function renderFillEditor(q, stage, rs) {
   heading.textContent = '逐空解析';
   explanations.appendChild(heading);
 
+  var fullReference = document.createElement('details');
+  fullReference.className = 'oj-io-drawer';
+  fullReference.hidden = !draft.submitted;
+  var referenceLabel = document.createElement('summary');
+  referenceLabel.textContent = '展开完整参考程序';
+  fullReference.appendChild(referenceLabel);
+  fullReference.appendChild(buildCodeCard(buildFillReference(q), '完整参考程序（可复制）'));
+
   appendHighlightedText(codeEl, fill.parts[0]);
   for (var i = 0; i < fill.slots.length; i++) {
     (function (index, slot) {
@@ -3009,6 +3021,7 @@ function renderFillEditor(q, stage, rs) {
         draft.values[index] = editor.value;
         draft.submitted = false;
         explanations.hidden = true;
+        fullReference.hidden = true;
         restart.hidden = !draft.values.some(function (value) { return value.trim(); });
         if (ojRunning) cancelOjPending();
         rs.judgeReport = null;
@@ -3084,6 +3097,7 @@ function renderFillEditor(q, stage, rs) {
   }
   return {
     explanations: explanations,
+    fullReference: fullReference,
     assembly: function (requireComplete) {
       var missing = [];
       var values = draft.values.map(function (value, index) {
@@ -3103,6 +3117,7 @@ function renderFillEditor(q, stage, rs) {
       draft.submitted = true;
       submittedValues.forEach(function (element, index) { element.textContent = draft.values[index]; });
       explanations.hidden = false;
+      fullReference.hidden = false;
       save();
     }
   };
@@ -3716,12 +3731,25 @@ function submitJudge(q, sol, code, rs) {
   nextCase();
 }
 
-function renderProgPrompt(q) {
-  $('prog-prompt').textContent = (progPracticeMode === 'blanks' && q.fill && q.fill.prompt) || q.prompt;
+function getProgExercise(q) {
+  if (!q.fill) return q;
+  var exercise = q;
+  var mock = mockById[q.fill.mockId];
+  if (!q.isMock && mock && mock.checkFile) {
+    var prompt = mock.prompt.replace(/\s*请在官方模板 \.{6} 处补全。$/, '');
+    exercise = Object.assign({}, q, {
+      prompt: prompt, files: mock.files, tests: mock.tests, checkFile: mock.checkFile, judgeNote: mock.judgeNote
+    });
+  }
+  if (q.fill.tests || q.fill.prompt) {
+    exercise = Object.assign({}, exercise, { tests: q.fill.tests || exercise.tests, prompt: q.fill.prompt || exercise.prompt });
+  }
+  return exercise;
 }
 
 function renderProgCodeStage(q) {
-  renderProgPrompt(q);
+  var judgeQuestion = getProgExercise(q);
+  $('prog-prompt').textContent = judgeQuestion.prompt;
   var stage = $('prog-code-stage');
   setChildren(stage, []);
 
@@ -3729,13 +3757,6 @@ function renderProgCodeStage(q) {
   if (sIdx >= q.solutions.length) sIdx = 0;
   var sol = q.solutions[sIdx];
   var fillMode = progPracticeMode === 'blanks';
-  var judgeQuestion = q;
-  if (fillMode && !q.isMock && q.fill.mockId) {
-    var mock = mockById[q.fill.mockId];
-    if (mock.checkFile) {
-      judgeQuestion = Object.assign({}, q, { files: mock.files, tests: mock.tests, checkFile: mock.checkFile });
-    }
-  }
 
   /* 多解法切换 */
   var solSw = $('prog-sol-switch');
@@ -3767,11 +3788,12 @@ function renderProgCodeStage(q) {
   }
 
   if (progPracticeMode === 'full') {
+    var referenceCode = sIdx === 0 && q.fill ? buildFillReference(q) : sol.code;
     var fullActs = document.createElement('div');
     fullActs.className = 'oj-action-bar';
-    var loadBtn = makeButton('▶ 载入到编辑器运行', 'btn primary sm', '', '');
+    var loadBtn = makeButton('载入参考程序检测', 'btn primary sm', '', '');
     loadBtn.addEventListener('click', function () {
-      state.progDrafts[q.id] = sol.code;
+      state.progDrafts[q.id] = referenceCode;
       save();
       progPracticeMode = 'run';
       renderProgCodeStage(q);
@@ -3779,11 +3801,10 @@ function renderProgCodeStage(q) {
     });
     fullActs.appendChild(loadBtn);
     stage.appendChild(fullActs);
-    stage.appendChild(buildCodeCard(sol.code, sol.label, sol.blanks));
+    stage.appendChild(buildCodeCard(referenceCode, q.solutions.length > 1 ? sol.label : '完整参考程序（可复制）'));
     return;
   }
 
-  if (fillMode && q.fill.tests) judgeQuestion = Object.assign({}, judgeQuestion, { tests: q.fill.tests });
   var runSolution = fillMode ? null : sol;
   var rs = getProgRunState(judgeQuestion, runSolution, fillMode);
   var fillEditor = null;
@@ -3796,6 +3817,13 @@ function renderProgCodeStage(q) {
     }
     var curCode = hasOwn(state.progDrafts, q.id) ? state.progDrafts[q.id] : '';
 
+    var pasteTip = document.createElement('p');
+    pasteTip.className = 'oj-action-note';
+    pasteTip.textContent = '粘贴本地写好的完整 Python 程序。' + (q.judgeType === 'turtle'
+      ? '点「运行绘图」查看画布。'
+      : '点「提交判题」跑本题测试点，也可以先运行自测。');
+    stage.appendChild(pasteTip);
+
     var edWrap = document.createElement('div');
     edWrap.className = 'oj-editor-wrap';
     var edHead = document.createElement('div');
@@ -3806,18 +3834,21 @@ function renderProgCodeStage(q) {
     dots.className = 'code-dots';
     dots.innerHTML = '<i></i><i></i><i></i>';
     edLeft.appendChild(dots);
-    edLeft.appendChild(document.createTextNode(q.isMock ? 'Python 3 · 官方骨架模板（在 ...... 处补全）' : 'Python 3 在线编辑器 · 本地自动保存'));
+    edLeft.appendChild(document.createTextNode('完整 Python 程序 · 本地自动保存'));
 
     var headActs = document.createElement('div');
     headActs.className = 'oj-head-actions';
     var tplBtn = q.isMock ? makeButton('恢复官方模板', 'copy-btn', '', '') : null;
-    var fillBtn = makeButton(q.isMock ? '填入官方答案' : '填入参考代码', 'copy-btn', '', '');
+    var fillBtn = makeButton('载入参考程序', 'copy-btn', '', '');
     var clearCodeBtn = makeButton('清空', 'copy-btn', '', '');
     var copyEdBtn = makeButton('复制', 'copy-btn', '', '');
+    var pasteBtn = makeButton('粘贴整段代码', 'copy-btn', '', '');
+    pasteBtn.id = 'oj-paste-code';
     if (tplBtn) headActs.appendChild(tplBtn);
     headActs.appendChild(fillBtn);
     headActs.appendChild(clearCodeBtn);
     headActs.appendChild(copyEdBtn);
+    headActs.appendChild(pasteBtn);
     edHead.appendChild(edLeft);
     edHead.appendChild(headActs);
 
@@ -3838,9 +3869,8 @@ function renderProgCodeStage(q) {
     var ta = document.createElement('textarea');
     ta.id = 'oj-code-editor';
     ta.className = 'oj-textarea';
-    ta.placeholder = q.isMock
-      ? '# 请参考官方模板，在 ...... 处补全 Python 3 代码...\n# 支持 Tab 缩进 4 空格，Ctrl+Enter 快速运行。'
-      : '# 在此编写 Python 3 代码...\n# 支持 Tab 缩进 4 空格，Ctrl+Enter 快速运行；点右上方「填入参考代码」可直接加载题库答案。';
+    ta.placeholder = '# 在此粘贴或编写完整的 Python 代码';
+    ta.setAttribute('aria-label', '完整 Python 程序');
     ta.value = curCode;
     ta.setAttribute('autocomplete', 'off');
     ta.setAttribute('autocapitalize', 'off');
@@ -3871,10 +3901,37 @@ function renderProgCodeStage(q) {
       gutter.scrollTop = ta.scrollTop;
     }
 
-    ta.addEventListener('input', function () {
+    function updateEditorDraft() {
+      if (ojRunning) cancelOjPending();
       state.progDrafts[q.id] = ta.value;
+      rs.lastRun = null;
+      rs.judgeReport = null;
       syncOjEditor();
+      renderOjOutput(judgeQuestion, rs);
+      renderOjJudge(judgeQuestion, rs);
+      setOjButtonsBusy(false);
       scheduleDraftSave();
+    }
+    ta.addEventListener('input', updateEditorDraft);
+
+    pasteBtn.addEventListener('click', async function () {
+      var previous = ta.value;
+      ta.focus();
+      ta.select();
+      try {
+        if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') throw new Error('Clipboard unavailable');
+        var pasted = await navigator.clipboard.readText();
+        if (!ta.isConnected || ta.value !== previous || document.activeElement !== ta) return;
+        if (!pasted.trim()) {
+          showToast('剪贴板里没有代码');
+          return;
+        }
+        ta.value = pasted.replace(/^\uFEFF/, '');
+        updateEditorDraft();
+        showToast('已粘贴完整代码');
+      } catch (e) {
+        if (ta.isConnected && document.activeElement === ta) showToast('请在代码框按 Ctrl+V，或长按后点「粘贴」');
+      }
     });
     ta.addEventListener('scroll', function () {
       hlLayer.scrollTop = ta.scrollTop;
@@ -3889,9 +3946,7 @@ function renderProgCodeStage(q) {
         var endPos = ta.selectionEnd;
         ta.value = ta.value.slice(0, s) + '    ' + ta.value.slice(endPos);
         ta.selectionStart = ta.selectionEnd = s + 4;
-        state.progDrafts[q.id] = ta.value;
-        syncOjEditor();
-        scheduleDraftSave();
+        updateEditorDraft();
       } else if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
         var s2 = ta.selectionStart;
         var e2 = ta.selectionEnd;
@@ -3906,41 +3961,29 @@ function renderProgCodeStage(q) {
           var ins = '\n' + indent;
           ta.value = ta.value.slice(0, s2) + ins + ta.value.slice(e2);
           ta.selectionStart = ta.selectionEnd = s2 + ins.length;
-          state.progDrafts[q.id] = ta.value;
-          syncOjEditor();
-          scheduleDraftSave();
+          updateEditorDraft();
         }
       } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         e.preventDefault();
-        runSelfTest(q, sol);
+        runCurrentCode();
       }
     });
 
     if (tplBtn) {
       tplBtn.addEventListener('click', function () {
         ta.value = q.starterCode || '';
-        state.progDrafts[q.id] = ta.value;
-        save();
-        syncOjEditor();
+        updateEditorDraft();
         showToast('已恢复官方 ...... 模板');
       });
     }
     fillBtn.addEventListener('click', function () {
-      ta.value = sol.code;
-      state.progDrafts[q.id] = sol.code;
-      save();
-      syncOjEditor();
-      showToast(q.isMock ? '已填入官方参考答案' : '已填入参考代码');
+      ta.value = sIdx === 0 && q.fill ? buildFillReference(q) : sol.code;
+      updateEditorDraft();
+      showToast('已载入完整参考程序');
     });
     clearCodeBtn.addEventListener('click', function () {
       ta.value = '';
-      state.progDrafts[q.id] = '';
-      rs.lastRun = null;
-      rs.judgeReport = null;
-      save();
-      syncOjEditor();
-      renderOjOutput(q, rs);
-      renderOjJudge(q, rs);
+      updateEditorDraft();
       ta.focus();
     });
     copyEdBtn.addEventListener('click', function () {
@@ -4031,10 +4074,10 @@ function renderProgCodeStage(q) {
   }
   stage.appendChild(actBar);
 
-  if (q.judgeNote || (!fillMode && q.solutions.length > 1 && sol.tests)) {
+  if (judgeQuestion.judgeNote || (!fillMode && q.solutions.length > 1 && sol.tests)) {
     var infoNote = document.createElement('div');
     infoNote.className = 'oj-action-note';
-    infoNote.textContent = q.judgeNote || ('多解法提示：当前将按「' + sol.label + '」输出规范自动判题。');
+    infoNote.textContent = judgeQuestion.judgeNote || ('多解法提示：当前将按「' + sol.label + '」输出规范自动判题。');
     stage.appendChild(infoNote);
   }
 
@@ -4136,7 +4179,10 @@ function renderProgCodeStage(q) {
   renderOjOutput(q, rs);
   renderOjJudge(judgeQuestion, rs);
   setOjButtonsBusy(ojRunning);
-  if (fillEditor) stage.appendChild(fillEditor.explanations);
+  if (fillEditor) {
+    stage.appendChild(fillEditor.explanations);
+    stage.appendChild(fillEditor.fullReference);
+  }
 }
 
 function renderProgStudy() {
@@ -4788,7 +4834,13 @@ $('prog-mode-switch').addEventListener('click', function (e) {
   cancelOjPending();
   flushDraftSave();
   progPracticeMode = btn.getAttribute('data-pmode');
-  renderProgCodeStage(allProgById[state.progActive.ids[state.progActive.index]]);
+  var q = allProgById[state.progActive.ids[state.progActive.index]];
+  renderProgCodeStage(q);
+  if (progPracticeMode === 'run') {
+    var editor = $('oj-code-editor');
+    editor.focus({ preventScroll: true });
+    if (q.starterCode && editor.value === q.starterCode) editor.select();
+  }
 });
 
 function updateMcqToolbarOffset() {
