@@ -3490,8 +3490,60 @@ function appendJudgeDiff(card, rows) {
   card.appendChild(diff);
 }
 
-function normalizeReferenceSource(code) {
-  return code.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+// 只读取语法树，不执行用户程序。行列信息用于定位，比较时只看节点类型和字段。
+function parseReferenceCode(source) {
+  var lines = source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
+  var parsed = Sk.parse('practice.py', lines.join('\n'));
+  return { tree: Sk.astFromParse(parsed.cst, 'practice.py', parsed.flags), lines: lines };
+}
+
+function firstCodeDifference(actual, expected, mine, model) {
+  if (actual === expected) return null;
+  if (actual && actual.lineno) mine = actual;
+  if (expected && expected.lineno) model = expected;
+  var mismatch = { mine: mine, model: model };
+  if (actual == null || expected == null || typeof actual !== typeof expected) return mismatch;
+  if (Array.isArray(actual)) {
+    if (!Array.isArray(expected)) return mismatch;
+    for (var i = 0; i < Math.max(actual.length, expected.length); i++) {
+      var diff = firstCodeDifference(actual[i], expected[i], mine, model);
+      if (diff) return diff;
+    }
+    return null;
+  }
+  // 运算符在 Skulpt 里是构造函数。字面量同时比较 Python 类型和值。
+  if (typeof actual !== 'object') return mismatch;
+  if (actual.tp$name || expected.tp$name) {
+    if (actual.tp$name !== expected.tp$name) return mismatch;
+    return actual.$r().v === expected.$r().v ? null : mismatch;
+  }
+  if (!actual._fields || actual._astname !== expected._astname) return mismatch;
+  for (var k = 0; k < actual._fields.length; k += 2) {
+    var name = actual._fields[k];
+    var change = firstCodeDifference(actual[name], expected[name], mine, model);
+    if (change) return change;
+  }
+  return null;
+}
+
+function compareReferenceCode(code, reference) {
+  if (!pythonExecuting) Sk.configure({ __future__: Sk.python3 });
+  var expected = parseReferenceCode(reference);
+  var actual;
+  try {
+    actual = parseReferenceCode(code);
+  } catch (error) {
+    if (!error.traceback) throw error;
+    return { error: '请检查语法和缩进 · ' + String(error) };
+  }
+  var diff = firstCodeDifference(actual.tree, expected.tree);
+  if (!diff) return null;
+  var line = diff.mine && diff.mine.lineno;
+  var refLine = diff.model && diff.model.lineno;
+  return {
+    line: line, refLine: refLine,
+    expected: expected.lines[refLine - 1], actual: actual.lines[line - 1]
+  };
 }
 
 function submitReferenceCheck(q, code, reference, rs) {
@@ -3500,26 +3552,31 @@ function submitReferenceCheck(q, code, reference, rs) {
     showToast('请先粘贴或编写完整代码');
     return;
   }
-
-  var actual = normalizeReferenceSource(code);
-  var expected = normalizeReferenceSource(reference);
-  var passed = actual === expected;
-  var difference = null;
-  if (!passed) {
-    var actualLines = actual.split('\n');
-    var expectedLines = expected.split('\n');
-    var index = 0;
-    while (actualLines[index] === expectedLines[index]) index++;
-    var actualChars = Array.from(actualLines[index] || '');
-    var expectedChars = Array.from(expectedLines[index] || '');
-    var column = 0;
-    var sharedLength = Math.min(actualChars.length, expectedChars.length);
-    while (column < sharedLength && actualChars[column] === expectedChars[column]) column++;
-    difference = {
-      line: index + 1, column: column + 1, expected: expectedLines[index], actual: actualLines[index]
-    };
+  if (typeof Sk === 'undefined' || !Sk.parse) {
+    var seq = ++ojRunSeq;
+    ojRunning = true;
+    setOjButtonsBusy(true);
+    loadPythonRuntime().then(function () {
+      if (seq !== ojRunSeq) return;
+      ojRunning = false;
+      setOjButtonsBusy(false);
+      submitReferenceCheck(q, code, reference, rs);
+    }, function () {
+      if (seq !== ojRunSeq) return;
+      cancelOjPending();
+      showToast('Python 解析器加载失败，请重试');
+    });
+    return;
   }
-
+  var difference;
+  try {
+    difference = compareReferenceCode(code, reference);
+  } catch (error) {
+    console.error(error);
+    showToast('解析器无法完成比对，本次未计分');
+    return;
+  }
+  var passed = !difference;
   rs.judgeReport = { sourceCheck: true, passedAll: passed, points: q.isMock ? q.score : 1, difference: difference };
   if (q.isMock) {
     state.mockPassed = setMembership(state.mockPassed, q.id, passed);
@@ -3577,12 +3634,14 @@ function renderOjJudge(q, rs) {
       detail.className = 'oj-case-card';
       var location = document.createElement('div');
       location.className = 'oj-case-top';
-      location.textContent = '第一处差异 · 第 ' + mismatch.line + ' 行，第 ' + mismatch.column + ' 列';
+      location.textContent = mismatch.error || '首处语句或层级差异';
       detail.appendChild(location);
-      appendJudgeDiff(detail, [
-        ['参考代码', mismatch.expected === undefined ? '（无此行）' : mismatch.expected || '（空行）'],
-        ['我的代码', mismatch.actual === undefined ? '（无此行）' : mismatch.actual || '（空行）']
-      ]);
+      if (!mismatch.error) {
+        appendJudgeDiff(detail, [
+          ['参考代码' + (mismatch.refLine ? ' · 第 ' + mismatch.refLine + ' 行' : ''), mismatch.expected || '（无对应语句）'],
+          ['我的代码' + (mismatch.line ? ' · 第 ' + mismatch.line + ' 行' : ''), mismatch.actual || '（无对应语句）']
+        ]);
+      }
       list.appendChild(detail);
       panel.appendChild(list);
     }
@@ -3809,7 +3868,7 @@ function renderProgCodeStage(q) {
   if (sIdx >= q.solutions.length) sIdx = 0;
   var sol = q.solutions[sIdx];
   var fillMode = progPracticeMode === 'blanks';
-  var checkSource = !fillMode || q.isMock;
+  var checkSource = !fillMode || q.isMock || q.judgeType === 'turtle';
   var referenceCode = sol.code;
   if (sIdx === 0 && q.fill && !q.isMock && q.judgeType !== 'turtle') referenceCode = buildFillReference(q);
 
@@ -3879,7 +3938,7 @@ function renderProgCodeStage(q) {
 
     var pasteTip = document.createElement('p');
     pasteTip.className = 'oj-action-note';
-    pasteTip.textContent = '粘贴完整 Python 程序后，点「提交比对」逐字检查当前参考代码。浏览器会统一换行格式，忽略文件开头的编码标记和末尾空行。';
+    pasteTip.textContent = '粘贴完整程序后点「提交比对」。练习评分忽略注释、空行和排版空格，检查语句、缩进层级和字符串内容。';
     stage.appendChild(pasteTip);
 
     var edWrap = document.createElement('div');
@@ -4107,7 +4166,7 @@ function renderProgCodeStage(q) {
 
   var noteText = '';
   if (checkSource && fillEditor) {
-    noteText = '提交时会把补全后的代码与填空模板的参考答案逐字比对，并计入模拟卷得分。';
+    noteText = '按补全后的语句和代码层级计分，忽略注释和排版差异。';
   } else if (!checkSource && judgeQuestion.judgeNote) {
     noteText = judgeQuestion.judgeNote;
   }
