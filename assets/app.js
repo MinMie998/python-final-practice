@@ -92,7 +92,7 @@ function ensureProgData() {
     var inline = $('prog-bank');
     var request = inline ? Promise.resolve().then(function () {
       return JSON.parse(inline.textContent);
-    }) : fetch('data/programming.json?v=merged-slots').then(function (response) {
+    }) : fetch('data/programming.json?v=output-pair').then(function (response) {
       if (!response.ok) throw new Error('题库加载失败');
       return response.json();
     });
@@ -3033,6 +3033,15 @@ function mergeOldAnswers(id, first, second) {
 function getFillDraft(q) {
   var draft = state.progFillDrafts[q.id];
   var revision = q.fill.revision || 1;
+  if (q.id === 'p2-8' && draft && draft.values.length === 3) {
+    var old = draft.values[2];
+    var match = old.match(/(\{[^{}]*\})\s*["']\s*\.format\s*\((.*)\)\s*$/);
+    if (old.trim()) draft.previous = draft.values.slice();
+    draft.values.splice(2, 1, match ? match[1] : '', match ? match[2].trim() : '');
+    draft.revision = revision;
+    draft.submitted = false;
+    scheduleDraftSave();
+  }
   var index = mergedSlotIndex(q.id);
   if (draft && index >= 0 && draft.values.length === index + 2) {
     var merged = mergeOldAnswers(q.id, draft.values[index], draft.values[index + 1]);
@@ -3108,6 +3117,7 @@ function renderFillEditor(q, stage, rs) {
   wrap.appendChild(head);
 
   var pre = document.createElement('pre');
+  if (q.id === 'p2-8') pre.className = 'format-practice';
   var codeEl = document.createElement('code');
   var submittedValues = [];
   var explanations = document.createElement('section');
@@ -3187,8 +3197,24 @@ function renderFillEditor(q, stage, rs) {
           }
         });
       }
-      codeEl.appendChild(block ? editor : inline);
-      appendHighlightedText(codeEl, fill.parts[index + 1]);
+      if (q.id === 'p2-8' && index === 2) {
+        var output = document.createElement('span');
+        output.className = 'format-slot';
+        inline.style.setProperty('--fixed', '2ch');
+        inline.style.setProperty('--preferred', '10ch');
+        output.append(inline, fill.parts[index + 1].slice(0, 1));
+        codeEl.appendChild(output);
+        var argument = document.createElement('span');
+        argument.className = 'format-argument';
+        argument.textContent = fill.parts[index + 1].slice(1);
+        codeEl.appendChild(argument);
+      } else if (q.id === 'p2-8' && index === 3) {
+        inline.style.setProperty('--preferred', '13ch');
+        codeEl.lastChild.append(inline, fill.parts[index + 1]);
+      } else {
+        codeEl.appendChild(block ? editor : inline);
+        appendHighlightedText(codeEl, fill.parts[index + 1]);
+      }
 
       var item = document.createElement('div');
       var label = document.createElement('strong');

@@ -818,8 +818,9 @@
         "parts": [
           "#D21 天天向上的力量\n\ndef dayUP(df):\n    dayup = 1\n",
           "\n    return dayup\n\ndayfactor = 0.01\nwhile ",
-          " < 37.78:\n    dayfactor += 0.001\nprint(",
-          ")"
+          " < 37.78:\n    dayfactor += 0.001\nprint(\"工作日的努力参数是: ",
+          "\".format(",
+          "))"
         ],
         "slots": [
           {
@@ -832,11 +833,17 @@
             "explanation": "用当前候选参数算出一年后的水平，未到目标就继续增加参数。"
           },
           {
-            "answer": "\"工作日的努力参数是: {:.3f}\".format(dayfactor)",
-            "explanation": "把最终参数格式化为三位小数，保留题目要求的提示文字。"
+            "answer": "{:.3f}",
+            "explanation": "冒号后写 .3f，表示用定点小数显示，保留三位小数。花括号也需要填写。"
+          },
+          {
+            "answer": "dayfactor",
+            "explanation": "循环结束后，dayfactor 保存工作日的努力参数。dayUP(dayfactor) 返回的是全年累计水平。"
           }
         ],
-        "mockId": "m-d21"
+        "mockId": "m-d21",
+        "revision": 2,
+        "prompt": "一年 365 天，工作日每天进步 df，周末（每 7 天中的第 6、7 天）每天退步 1%。试算工作日每天需要努力多少参数（保留 3 位小数），才能达到每天进步 1% 的全年累计水平（37.78）？第 3 空填写包含花括号的格式占位符，第 4 空填写要输出的变量。"
       }
     },
     {
@@ -3204,7 +3211,24 @@
               "input": "",
               "expected": "工作日的努力参数是: 0.019"
             }
-          ]
+          ],
+          "fill": {
+            "slots": [
+              {
+                "answer": "for i in range(365):\n    if i % 7 in (5, 6):\n        dayup *= 0.99\n    else:\n        dayup *= 1 + df",
+                "explanation": "循环从第 0 天计数，余数 5 和 6 对应第六、七天。周末乘 0.99，工作日乘 1+df。",
+                "indent": "    "
+              },
+              {
+                "answer": "dayUP(dayfactor)",
+                "explanation": "用当前候选参数算出一年后的水平，未到目标就继续增加参数。"
+              },
+              {
+                "answer": "\"工作日的努力参数是: {:.3f}\".format(dayfactor)",
+                "explanation": "把最终参数格式化为三位小数，保留题目要求的提示文字。"
+              }
+            ]
+          }
         },
         {
           "id": "m-d22",

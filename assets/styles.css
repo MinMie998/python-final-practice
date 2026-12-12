@@ -1768,3 +1768,9 @@ body.mcq-study .study-status{
 .fill-inline::after{content:attr(data-value) ' ';visibility:hidden;border:1px solid transparent}
 .fill-inline .fill-input{width:100%;height:100%;resize:none;overflow:hidden}
 @media(max-width:640px){.fill-inline{font-size:16px}}
+
+.format-practice{white-space:pre-wrap;overflow-wrap:anywhere}
+.format-practice .format-slot,.format-practice .format-argument{white-space:nowrap}
+@media(max-width:680px){
+  .format-practice .format-argument{display:block;margin-top:4px}
+}
