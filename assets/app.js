@@ -3810,7 +3810,8 @@ function renderProgCodeStage(q) {
   var sol = q.solutions[sIdx];
   var fillMode = progPracticeMode === 'blanks';
   var checkSource = !fillMode || q.isMock;
-  var referenceCode = sIdx === 0 && q.fill && !q.isMock ? buildFillReference(q) : sol.code;
+  var referenceCode = sol.code;
+  if (sIdx === 0 && q.fill && !q.isMock && q.judgeType !== 'turtle') referenceCode = buildFillReference(q);
 
   /* 多解法切换 */
   var solSw = $('prog-sol-switch');
