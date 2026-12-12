@@ -3471,6 +3471,64 @@ function renderOjOutput(q, rs) {
   mount.appendChild(panel);
 }
 
+function appendJudgeDiff(card, rows) {
+  var diff = document.createElement('div');
+  diff.className = 'oj-case-diff';
+  rows.forEach(function (entry) {
+    var row = document.createElement('div');
+    row.className = 'oj-diff-row';
+    var label = document.createElement('span');
+    label.className = 'oj-diff-label';
+    label.textContent = entry[0];
+    var pre = document.createElement('pre');
+    pre.className = 'oj-diff-pre';
+    pre.textContent = entry[1];
+    row.appendChild(label);
+    row.appendChild(pre);
+    diff.appendChild(row);
+  });
+  card.appendChild(diff);
+}
+
+function normalizeReferenceSource(code) {
+  return code.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+}
+
+function submitReferenceCheck(q, code, reference, rs) {
+  flushDraftSave();
+  if (!code.trim()) {
+    showToast('请先粘贴或编写完整代码');
+    return;
+  }
+
+  var actual = normalizeReferenceSource(code);
+  var expected = normalizeReferenceSource(reference);
+  var passed = actual === expected;
+  var difference = null;
+  if (!passed) {
+    var actualLines = actual.split('\n');
+    var expectedLines = expected.split('\n');
+    var index = 0;
+    while (actualLines[index] === expectedLines[index]) index++;
+    var actualChars = Array.from(actualLines[index] || '');
+    var expectedChars = Array.from(expectedLines[index] || '');
+    var column = 0;
+    var sharedLength = Math.min(actualChars.length, expectedChars.length);
+    while (column < sharedLength && actualChars[column] === expectedChars[column]) column++;
+    difference = {
+      line: index + 1, column: column + 1, expected: expectedLines[index], actual: actualLines[index]
+    };
+  }
+
+  rs.judgeReport = { sourceCheck: true, passedAll: passed, points: q.isMock ? q.score : 1, difference: difference };
+  if (q.isMock) {
+    state.mockPassed = setMembership(state.mockPassed, q.id, passed);
+    save();
+    updateProgHeaderAndNav();
+  }
+  renderOjJudge(q, rs);
+}
+
 function renderOjJudge(q, rs) {
   var mount = $('oj-judge-mount');
   if (!mount) return;
@@ -3485,12 +3543,18 @@ function renderOjJudge(q, rs) {
   head.className = 'oj-judge-head' + (rep.passedAll ? '' : ' is-fail');
   var verdict = document.createElement('div');
   verdict.className = 'oj-judge-verdict';
-  verdict.textContent = rep.passedAll
-    ? ('AC · 全部 ' + rep.cases.length + ' 个测试点通过')
-    : (rep.verdict + ' · 通过 ' + rep.passedCount + ' / ' + rep.cases.length + ' 个测试点');
+  if (rep.sourceCheck) {
+    verdict.setAttribute('role', 'status');
+    verdict.textContent = (rep.passedAll ? '与参考代码一致' : '与参考代码不一致')
+      + ' · ' + (rep.passedAll ? rep.points : 0) + ' / ' + rep.points + ' 分';
+  } else {
+    verdict.textContent = rep.passedAll
+      ? ('AC · 全部 ' + rep.cases.length + ' 个测试点通过')
+      : (rep.verdict + ' · 通过 ' + rep.passedCount + ' / ' + rep.cases.length + ' 个测试点');
+  }
   head.appendChild(verdict);
 
-  if (rep.passedAll) {
+  if (rep.passedAll && !q.isMock) {
     var mastered = contains(state.progMastered, q.id);
     var mBtn = makeButton(mastered ? '✓ 已标记掌握' : '✓ 一键标记已掌握', 'btn sm ' + (mastered ? 'soft' : 'green'), '', '');
     mBtn.addEventListener('click', function () {
@@ -3506,6 +3570,25 @@ function renderOjJudge(q, rs) {
 
   var list = document.createElement('div');
   list.className = 'oj-case-list';
+  if (rep.sourceCheck) {
+    var mismatch = rep.difference;
+    if (mismatch) {
+      var detail = document.createElement('div');
+      detail.className = 'oj-case-card';
+      var location = document.createElement('div');
+      location.className = 'oj-case-top';
+      location.textContent = '第一处差异 · 第 ' + mismatch.line + ' 行，第 ' + mismatch.column + ' 列';
+      detail.appendChild(location);
+      appendJudgeDiff(detail, [
+        ['参考代码', mismatch.expected === undefined ? '（无此行）' : mismatch.expected || '（空行）'],
+        ['我的代码', mismatch.actual === undefined ? '（无此行）' : mismatch.actual || '（空行）']
+      ]);
+      list.appendChild(detail);
+      panel.appendChild(list);
+    }
+    mount.appendChild(panel);
+    return;
+  }
   for (var i = 0; i < rep.cases.length; i++) {
     var c = rep.cases[i];
     var card = document.createElement('div');
@@ -3522,27 +3605,11 @@ function renderOjJudge(q, rs) {
     card.appendChild(top);
 
     if (c.status !== 'AC') {
-      var diff = document.createElement('div');
-      diff.className = 'oj-case-diff';
-      var rows = [
+      appendJudgeDiff(card, [
         ['输入', c.input || '(无)'],
         ['期望输出' + (q.checkFile ? ' (' + q.checkFile + ')' : ''), c.expected],
         ['实际输出' + (q.checkFile ? ' (' + q.checkFile + ')' : ''), c.actual]
-      ];
-      for (var ri = 0; ri < rows.length; ri++) {
-        var row = document.createElement('div');
-        row.className = 'oj-diff-row';
-        var dl = document.createElement('span');
-        dl.className = 'oj-diff-label';
-        dl.textContent = rows[ri][0];
-        var dp = document.createElement('pre');
-        dp.className = 'oj-diff-pre';
-        dp.textContent = rows[ri][1];
-        row.appendChild(dl);
-        row.appendChild(dp);
-        diff.appendChild(row);
-      }
-      card.appendChild(diff);
+      ]);
     }
     list.appendChild(card);
   }
@@ -3551,14 +3618,6 @@ function renderOjJudge(q, rs) {
 }
 
 function setOjButtonsBusy(busy) {
-  var checkDrawing = $('oj-mock-turtle-pass');
-  if (checkDrawing) {
-    var qid = displayedProgId;
-    var run = progRunState[qid + (progPracticeMode === 'blanks' ? ':fill' : '')];
-    var result = run && run.lastRun;
-    var completed = result && result.ok && !(result.missingBlanks && result.missingBlanks.length);
-    checkDrawing.disabled = busy || (!contains(state.mockPassed, qid) && !completed);
-  }
   var ids = ['oj-run-btn', 'oj-submit-btn', 'oj-clear-canvas-btn'];
   for (var i = 0; i < ids.length; i++) {
     var b = $(ids[i]);
@@ -3626,21 +3685,19 @@ function renderProgNav(p) {
   setChildren(nav, nodes);
 }
 
-function submitJudge(q, sol, code, rs) {
+function submitJudge(q, code, rs) {
   if (ojRunning) { showToast('正在执行中，请稍候...'); return; }
   flushDraftSave();
-  if (code === undefined) code = state.progDrafts[q.id] || '';
   if (!code.trim()) {
     showToast('请先编写代码或填入参考答案再提交');
     return;
   }
-  var tests = (sol && sol.tests) ? sol.tests : (q.tests || []);
+  var tests = q.tests || [];
   if (!tests.length) {
-    runSelfTest(q, sol, code, rs);
+    runSelfTest(q, null, code, rs);
     return;
   }
 
-  if (!rs) rs = getProgRunState(q, sol);
   var seq = ++ojRunSeq;
   ojRunning = true;
   setOjButtonsBusy(true);
@@ -3661,14 +3718,9 @@ function submitJudge(q, sol, code, rs) {
         verdict: firstFailVerdict || 'AC',
         cases: results
       };
-      if (rs.judgeReport.passedAll && q.isMock) {
-        state.mockPassed = setMembership(state.mockPassed, q.id, true);
-        save();
-        updateProgHeaderAndNav();
-      }
       renderOjJudge(q, rs);
       if (rs.judgeReport.passedAll) {
-        showToast(q.isMock ? ('AC · 已计入模拟卷 +' + (q.score || 0) + ' 分！') : 'AC · 全部测试点通过！');
+        showToast('AC · 全部测试点通过！');
       } else {
         showToast(rs.judgeReport.verdict + ' · 请查看差异详情');
       }
@@ -3757,6 +3809,8 @@ function renderProgCodeStage(q) {
   if (sIdx >= q.solutions.length) sIdx = 0;
   var sol = q.solutions[sIdx];
   var fillMode = progPracticeMode === 'blanks';
+  var checkSource = !fillMode || q.isMock;
+  var referenceCode = sIdx === 0 && q.fill && !q.isMock ? buildFillReference(q) : sol.code;
 
   /* 多解法切换 */
   var solSw = $('prog-sol-switch');
@@ -3767,7 +3821,9 @@ function renderProgCodeStage(q) {
       (function (idx, lbl) {
         var b = makeButton(lbl, 'pill-opt' + (idx === sIdx ? ' is-active' : ''), '', '');
         b.addEventListener('click', function () {
+          if (idx === sIdx) return;
           cancelOjPending();
+          if (progRunState[q.id]) progRunState[q.id].judgeReport = null;
           progSolIndex[q.id] = idx;
           renderProgCodeStage(q);
         });
@@ -3788,16 +3844,19 @@ function renderProgCodeStage(q) {
   }
 
   if (progPracticeMode === 'full') {
-    var referenceCode = sIdx === 0 && q.fill ? buildFillReference(q) : sol.code;
     var fullActs = document.createElement('div');
     fullActs.className = 'oj-action-bar';
     var loadBtn = makeButton('载入参考程序检测', 'btn primary sm', '', '');
     loadBtn.addEventListener('click', function () {
       state.progDrafts[q.id] = referenceCode;
+      if (progRunState[q.id]) {
+        progRunState[q.id].judgeReport = null;
+        progRunState[q.id].lastRun = null;
+      }
       save();
       progPracticeMode = 'run';
       renderProgCodeStage(q);
-      showToast('已载入参考代码，可直接运行');
+      showToast('已载入参考代码，可提交比对');
     });
     fullActs.appendChild(loadBtn);
     stage.appendChild(fullActs);
@@ -3819,9 +3878,7 @@ function renderProgCodeStage(q) {
 
     var pasteTip = document.createElement('p');
     pasteTip.className = 'oj-action-note';
-    pasteTip.textContent = '粘贴本地写好的完整 Python 程序。' + (q.judgeType === 'turtle'
-      ? '点「运行绘图」查看画布。'
-      : '点「提交判题」跑本题测试点，也可以先运行自测。');
+    pasteTip.textContent = '粘贴完整 Python 程序后，点「提交比对」逐字检查当前参考代码。浏览器会统一换行格式，忽略文件开头的编码标记和末尾空行。';
     stage.appendChild(pasteTip);
 
     var edWrap = document.createElement('div');
@@ -3977,7 +4034,7 @@ function renderProgCodeStage(q) {
       });
     }
     fillBtn.addEventListener('click', function () {
-      ta.value = sIdx === 0 && q.fill ? buildFillReference(q) : sol.code;
+      ta.value = referenceCode;
       updateEditorDraft();
       showToast('已载入完整参考程序');
     });
@@ -4001,7 +4058,7 @@ function renderProgCodeStage(q) {
   }
 
   var actBar = document.createElement('div');
-    actBar.className = 'oj-action-bar';
+  actBar.className = 'oj-action-bar';
   function runCurrentCode() {
     var assembly = fillEditor && fillEditor.assembly(false);
     runSelfTest(judgeQuestion, runSolution, assembly ? assembly.code : undefined, rs, assembly && assembly.missing);
@@ -4011,14 +4068,25 @@ function renderProgCodeStage(q) {
     var assembly = fillEditor ? fillEditor.assembly(true) : undefined;
     if (assembly === null) return;
     if (fillEditor) fillEditor.submit();
-    submitJudge(judgeQuestion, runSolution, assembly && assembly.code, rs);
+    if (checkSource) {
+      submitReferenceCheck(q, fillEditor ? assembly.code : ta.value, fillEditor ? buildFillReference(q) : referenceCode, rs);
+    } else {
+      submitJudge(judgeQuestion, assembly.code, rs);
+    }
   }
 
-  if (q.judgeType === 'turtle') {
-    var drawBtn = makeButton('▶ 运行绘图', 'btn primary', '', '');
-    drawBtn.id = 'oj-run-btn';
-    drawBtn.addEventListener('click', runCurrentCode);
+  var isTurtle = q.judgeType === 'turtle';
+  var subBtn = makeButton(fillEditor ? '提交并看解析' : '提交比对', 'btn ' + (checkSource ? 'primary' : 'green'), '', '');
+  subBtn.id = 'oj-submit-btn';
+  subBtn.addEventListener('click', submitCurrentCode);
+  actBar.appendChild(subBtn);
 
+  var runBtn = makeButton(isTurtle ? '▶ 运行绘图' : '▶ 运行自测', 'btn' + (checkSource ? '' : ' primary'), '', '');
+  runBtn.id = 'oj-run-btn';
+  runBtn.addEventListener('click', runCurrentCode);
+  actBar.appendChild(runBtn);
+
+  if (isTurtle) {
     var clrCanvasBtn = makeButton('清空画布', 'btn', '', '');
     clrCanvasBtn.id = 'oj-clear-canvas-btn';
     clrCanvasBtn.addEventListener('click', function () {
@@ -4028,56 +4096,24 @@ function renderProgCodeStage(q) {
       renderOjOutput(q, rs);
       setOjButtonsBusy(false);
     });
-
-    actBar.appendChild(drawBtn);
     actBar.appendChild(clrCanvasBtn);
-
-    if (fillEditor) {
-      var turtleSubmit = makeButton('提交并看解析', 'btn green', '', '');
-      turtleSubmit.id = 'oj-submit-btn';
-      turtleSubmit.addEventListener('click', submitCurrentCode);
-      actBar.appendChild(turtleSubmit);
-    }
-
-    if (q.isMock) {
-      var isTurtleOk = contains(state.mockPassed, q.id);
-      var selfOkBtn = makeButton(
-        isTurtleOk ? ('✓ 绘图已自检通过（+' + (q.score || 5) + '分）') : ('✓ 绘图已自检通过（计 ' + (q.score || 5) + ' 分）'),
-        'btn ' + (isTurtleOk ? 'soft' : 'green'),
-        '',
-        ''
-      );
-      selfOkBtn.id = 'oj-mock-turtle-pass';
-      selfOkBtn.addEventListener('click', function () {
-        var next = !contains(state.mockPassed, q.id);
-        state.mockPassed = setMembership(state.mockPassed, q.id, next);
-        save();
-        updateProgHeaderAndNav();
-        setOjButtonsBusy(false);
-        selfOkBtn.className = 'btn ' + (next ? 'soft' : 'green');
-        selfOkBtn.textContent = next ? ('✓ 绘图已自检通过（+' + (q.score || 5) + '分）') : ('✓ 绘图已自检通过（计 ' + (q.score || 5) + ' 分）');
-        showToast(next ? ('已计入模拟卷 +' + (q.score || 5) + ' 分') : '已取消该题模拟得分');
-      });
-      actBar.appendChild(selfOkBtn);
-    }
-  } else {
-    var runBtn = makeButton('▶ 运行自测', 'btn primary', '', '');
-    runBtn.id = 'oj-run-btn';
-    runBtn.addEventListener('click', runCurrentCode);
-
-    var subBtn = makeButton(fillEditor ? '提交并看解析' : '✓ 提交判题', 'btn green', '', '');
-    subBtn.id = 'oj-submit-btn';
-    subBtn.addEventListener('click', submitCurrentCode);
-
-    actBar.appendChild(runBtn);
-    actBar.appendChild(subBtn);
   }
   stage.appendChild(actBar);
 
-  if (judgeQuestion.judgeNote || (!fillMode && q.solutions.length > 1 && sol.tests)) {
+  var judgeMount = document.createElement('div');
+  judgeMount.id = 'oj-judge-mount';
+  stage.appendChild(judgeMount);
+
+  var noteText = '';
+  if (checkSource && fillEditor) {
+    noteText = '提交时会把补全后的代码与填空模板的参考答案逐字比对，并计入模拟卷得分。';
+  } else if (!checkSource && judgeQuestion.judgeNote) {
+    noteText = judgeQuestion.judgeNote;
+  }
+  if (noteText) {
     var infoNote = document.createElement('div');
     infoNote.className = 'oj-action-note';
-    infoNote.textContent = judgeQuestion.judgeNote || ('多解法提示：当前将按「' + sol.label + '」输出规范自动判题。');
+    infoNote.textContent = noteText;
     stage.appendChild(infoNote);
   }
 
@@ -4118,7 +4154,7 @@ function renderProgCodeStage(q) {
     if (judgeQuestion.files) fileCount = Object.keys(judgeQuestion.files).length;
     sum.textContent = fileCount
       ? ('自测输入 (stdin) 与预置虚拟文件（共 ' + fileCount + ' 个文件）')
-      : '自测标准输入 (stdin) · 运行自测时读取，提交判题自动使用题库样例';
+      : '自测标准输入 (stdin) · 运行自测时读取';
     drawer.appendChild(sum);
 
     var ioBody = document.createElement('div');
@@ -4171,10 +4207,6 @@ function renderProgCodeStage(q) {
   var outMount = document.createElement('div');
   outMount.id = 'oj-output-mount';
   stage.appendChild(outMount);
-
-  var judgeMount = document.createElement('div');
-  judgeMount.id = 'oj-judge-mount';
-  stage.appendChild(judgeMount);
 
   renderOjOutput(q, rs);
   renderOjJudge(judgeQuestion, rs);
