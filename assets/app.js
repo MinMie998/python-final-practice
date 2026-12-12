@@ -3099,7 +3099,7 @@ function renderFillEditor(q, stage, rs) {
   head.className = 'code-head';
   var title = document.createElement('strong');
   var mock = q.isMock ? q : mockById[fill.mockId];
-  title.textContent = (q.isMock ? '原卷填空 · ' + q.codeId : mock ? '模拟卷同款 · ' + mock.codeId : '预测填空') + ' · ' + fill.slots.length + ' 空';
+  title.textContent = (q.isMock ? '原卷填空 · ' + q.codeId : mock ? (q.id === 'p2-8' ? '分步练习 · ' : '模拟卷同款 · ') + mock.codeId : '预测填空') + ' · ' + fill.slots.length + ' 空';
   head.appendChild(title);
   var restart = makeButton('重做本题', 'copy-btn', '', '');
   restart.hidden = !draft.submitted && !draft.values.some(function (value) { return value.trim(); });
@@ -4115,7 +4115,9 @@ function getProgExercise(q) {
 
 function renderProgCodeStage(q) {
   var judgeQuestion = getProgExercise(q);
-  $('prog-prompt').textContent = judgeQuestion.prompt;
+  $('prog-prompt').textContent = q.id === 'p2-8' && progPracticeMode !== 'blanks'
+    ? q.prompt + '输出示例为“工作日的努力参数是: 0.019”，英文冒号后留一个空格。'
+    : judgeQuestion.prompt;
   var stage = $('prog-code-stage');
   setChildren(stage, []);
 
